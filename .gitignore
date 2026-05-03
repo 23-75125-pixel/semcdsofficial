@@ -12,4 +12,5 @@ src/__pycache__/
 tests/_smoke_run/
 tests/_smoke_tmp/
 semcds-smoke-*/
+deploy/coturn/turnserver.conf
 stdout`

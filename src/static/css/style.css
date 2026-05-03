@@ -2920,6 +2920,18 @@ textarea {
     flex-shrink: 0;
 }
 
+.camera-slot[data-detection-state="cheat"] {
+    box-shadow:
+        0 20px 40px rgba(15, 23, 42, 0.14),
+        0 0 0 1px rgba(239, 68, 68, 0.42);
+}
+
+.camera-slot[data-detection-state="normal"] {
+    box-shadow:
+        0 20px 40px rgba(15, 23, 42, 0.14),
+        0 0 0 1px rgba(34, 197, 94, 0.24);
+}
+
 .camera-slot-frame {
     width: 100%;
     flex: 1 1 auto;
@@ -2933,6 +2945,56 @@ textarea {
     overflow: hidden;
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
     position: relative;
+}
+
+.camera-slot-detection-badge {
+    position: absolute;
+    top: 0.85rem;
+    left: 0.85rem;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    max-width: calc(100% - 1.7rem);
+    padding: 0.45rem 0.7rem;
+    border-radius: 999px;
+    border: 1px solid rgba(148, 163, 184, 0.38);
+    background: rgba(15, 23, 42, 0.72);
+    color: #e2e8f0;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    backdrop-filter: blur(10px);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.camera-slot-detection-badge[data-state="normal"] {
+    background: rgba(21, 128, 61, 0.78);
+    border-color: rgba(134, 239, 172, 0.42);
+    color: #f0fdf4;
+}
+
+.camera-slot-detection-badge[data-state="cheat"] {
+    background: rgba(185, 28, 28, 0.82);
+    border-color: rgba(252, 165, 165, 0.45);
+    color: #fef2f2;
+}
+
+.camera-slot-detection-badge[data-state="pending"] {
+    background: rgba(146, 64, 14, 0.82);
+    border-color: rgba(253, 186, 116, 0.42);
+    color: #fff7ed;
+}
+
+.camera-slot-detection-overlay {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 1;
 }
 
 .camera-slot-empty {

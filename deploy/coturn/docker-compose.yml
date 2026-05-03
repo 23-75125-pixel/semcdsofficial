@@ -1,0 +1,15 @@
+services:
+  coturn:
+    image: coturn/coturn:4.10
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      DETECT_EXTERNAL_IP: "yes"
+      DETECT_RELAY_IP: "yes"
+    command: ["-c", "/etc/coturn/turnserver.conf"]
+    volumes:
+      - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
+      - coturn-data:/var/lib/coturn
+
+volumes:
+  coturn-data:

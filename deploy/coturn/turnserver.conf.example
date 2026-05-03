@@ -1,0 +1,29 @@
+# Minimal coturn configuration for SEMCDS live camera relay.
+# Copy this file to turnserver.conf before starting the container or service.
+
+listening-port=3478
+min-port=49160
+max-port=49200
+
+listening-ip=0.0.0.0
+
+# If you prefer not to use DETECT_EXTERNAL_IP in Docker, set this explicitly:
+# external-ip=203.0.113.10
+
+# Optional TLS listener. Only enable this after adding valid cert and pkey paths.
+#tls-listening-port=5349
+#cert=/etc/letsencrypt/live/turn.example.com/fullchain.pem
+#pkey=/etc/letsencrypt/live/turn.example.com/privkey.pem
+
+realm=turn.example.com
+server-name=turn.example.com
+
+lt-cred-mech
+fingerprint
+no-multicast-peers
+
+# Match these credentials with WEBRTC_TURN_USERNAME and WEBRTC_TURN_CREDENTIAL in the app.
+user=semcds:replace_with_a_strong_password
+
+log-file=stdout
+simple-log

@@ -4,6 +4,8 @@ import os
 import re
 from datetime import datetime, timedelta
 
+import numpy as np
+
 import src.app as app_module
 from src.app import create_app
 from src import data as data_module
@@ -27,6 +29,7 @@ def build_app(tmp_path, monkeypatch):
     test_db_path = tmp_path / "semcds-test.db"
     monkeypatch.setattr(data_module, "DB_PATH", test_db_path)
     app_module._monitor_rooms.clear()
+    app_module._detection_event_cache.clear()
     app = create_app()
     app.config.update(TESTING=True)
     seed_test_users()
@@ -116,6 +119,48 @@ def create_sample_quiz(
     quiz = data_module.get_quiz(quiz_id)
     assert quiz is not None
     return quiz
+
+
+def test_build_webrtc_runtime_config_uses_turn_when_configured(monkeypatch):
+    monkeypatch.setenv("WEBRTC_STUN_URLS", "stun:stun1.example.com:3478")
+    monkeypatch.setenv(
+        "WEBRTC_TURN_URLS",
+        "turn:relay.example.com:3478?transport=udp,turns:relay.example.com:5349?transport=tcp",
+    )
+    monkeypatch.setenv("WEBRTC_TURN_USERNAME", "relay-user")
+    monkeypatch.setenv("WEBRTC_TURN_CREDENTIAL", "relay-password")
+    monkeypatch.setenv("WEBRTC_FORCE_RELAY", "1")
+
+    config = app_module.build_webrtc_runtime_config()
+
+    assert config["hasTurnRelay"] is True
+    assert config["turnRelayStatus"] == "configured"
+    assert config["rtcConfiguration"]["iceTransportPolicy"] == "relay"
+    assert config["rtcConfiguration"]["iceServers"] == [
+        {"urls": ["stun:stun1.example.com:3478"]},
+        {
+            "urls": [
+                "turn:relay.example.com:3478?transport=udp",
+                "turns:relay.example.com:5349?transport=tcp",
+            ],
+            "username": "relay-user",
+            "credential": "relay-password",
+        },
+    ]
+
+
+def test_build_webrtc_runtime_config_marks_incomplete_turn_settings(monkeypatch):
+    monkeypatch.setenv("WEBRTC_STUN_URLS", "stun:stun1.example.com:3478")
+    monkeypatch.setenv("WEBRTC_TURN_URLS", "turn:relay.example.com:3478?transport=udp")
+    monkeypatch.delenv("WEBRTC_TURN_USERNAME", raising=False)
+    monkeypatch.delenv("WEBRTC_TURN_CREDENTIAL", raising=False)
+
+    config = app_module.build_webrtc_runtime_config()
+
+    assert config["hasTurnRelay"] is False
+    assert config["turnRelayStatus"] == "incomplete"
+    assert "incomplete" in config["turnRelayMessage"].lower()
+    assert config["rtcConfiguration"]["iceServers"] == [{"urls": ["stun:stun1.example.com:3478"]}]
 
 
 def test_routes_load(tmp_path, monkeypatch):
@@ -943,6 +988,103 @@ def test_live_view_hides_latest_detection_status_panel(tmp_path, monkeypatch):
     assert "Latest Detection Status" not in html
 
 
+def test_take_quiz_embeds_webrtc_runtime_config(tmp_path, monkeypatch):
+    monkeypatch.setenv(
+        "WEBRTC_ICE_SERVERS_JSON",
+        json.dumps(
+            [
+                {"urls": ["stun:stun.example.com:3478"]},
+                {
+                    "urls": [
+                        "turn:relay.example.com:3478?transport=udp",
+                        "turns:relay.example.com:5349?transport=tcp",
+                    ],
+                    "username": "student-relay",
+                    "credential": "student-secret",
+                },
+            ]
+        ),
+    )
+    monkeypatch.setenv("WEBRTC_FORCE_RELAY", "1")
+    app = build_app(tmp_path, monkeypatch)
+    quiz = create_sample_quiz(title="Realtime Quiz", quiz_code="RTC1", monitoring_enabled=True, status="published")
+    client = app.test_client()
+
+    login_response = login(
+        client,
+        role="user",
+        email=STUDENT_EMAIL,
+        password=STUDENT_PASSWORD,
+    )
+    assert login_response.status_code == 302
+
+    response = client.get(f"/TakeQuiz?quizId={quiz['id']}")
+    config = extract_script_json(response, "webrtc-config")
+
+    assert response.status_code == 200
+    assert config["hasTurnRelay"] is True
+    assert config["rtcConfiguration"]["iceTransportPolicy"] == "relay"
+    assert config["rtcConfiguration"]["iceServers"][0]["urls"] == ["stun:stun.example.com:3478"]
+    assert config["rtcConfiguration"]["iceServers"][1] == {
+        "urls": [
+            "turn:relay.example.com:3478?transport=udp",
+            "turns:relay.example.com:5349?transport=tcp",
+        ],
+        "username": "student-relay",
+        "credential": "student-secret",
+    }
+
+
+def test_take_quiz_warns_when_turn_relay_is_not_configured(tmp_path, monkeypatch):
+    monkeypatch.delenv("WEBRTC_ICE_SERVERS_JSON", raising=False)
+    monkeypatch.delenv("WEBRTC_TURN_URLS", raising=False)
+    monkeypatch.delenv("WEBRTC_TURN_USERNAME", raising=False)
+    monkeypatch.delenv("WEBRTC_TURN_CREDENTIAL", raising=False)
+    app = build_app(tmp_path, monkeypatch)
+    quiz = create_sample_quiz(title="Relay Warning Quiz", quiz_code="RTCWARN", monitoring_enabled=True, status="published")
+    client = app.test_client()
+
+    login_response = login(
+        client,
+        role="user",
+        email=STUDENT_EMAIL,
+        password=STUDENT_PASSWORD,
+    )
+    assert login_response.status_code == 302
+
+    response = client.get(f"/TakeQuiz?quizId={quiz['id']}")
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert "TURN relay not configured" in html
+    assert "cross-network live camera feeds can fail" in html
+
+
+def test_take_quiz_warns_when_turn_relay_config_is_incomplete(tmp_path, monkeypatch):
+    monkeypatch.delenv("WEBRTC_ICE_SERVERS_JSON", raising=False)
+    monkeypatch.setenv("WEBRTC_TURN_URLS", "turn:relay.example.com:3478?transport=udp")
+    monkeypatch.delenv("WEBRTC_TURN_USERNAME", raising=False)
+    monkeypatch.delenv("WEBRTC_TURN_CREDENTIAL", raising=False)
+    app = build_app(tmp_path, monkeypatch)
+    quiz = create_sample_quiz(title="Relay Incomplete Quiz", quiz_code="RTCWARN2", monitoring_enabled=True, status="published")
+    client = app.test_client()
+
+    login_response = login(
+        client,
+        role="user",
+        email=STUDENT_EMAIL,
+        password=STUDENT_PASSWORD,
+    )
+    assert login_response.status_code == 302
+
+    response = client.get(f"/TakeQuiz?quizId={quiz['id']}")
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert "TURN relay configuration incomplete" in html
+    assert "username/credential pair" in html
+
+
 def test_live_view_stays_on_live_page_without_active_quiz(tmp_path, monkeypatch):
     app = build_app(tmp_path, monkeypatch)
     client = app.test_client()
@@ -1331,6 +1473,185 @@ def test_live_monitor_broadcasts_student_camera_status_to_instructor(tmp_path, m
     assert updated_event is not None
     assert updated_event["args"][0]["attempt_id"] == attempt_id
     assert updated_event["args"][0]["camera_on"] is True
+
+    student_socket.disconnect()
+    admin_socket.disconnect()
+
+
+def test_live_view_warns_when_turn_relay_is_not_configured(tmp_path, monkeypatch):
+    monkeypatch.delenv("WEBRTC_ICE_SERVERS_JSON", raising=False)
+    monkeypatch.delenv("WEBRTC_TURN_URLS", raising=False)
+    monkeypatch.delenv("WEBRTC_TURN_USERNAME", raising=False)
+    monkeypatch.delenv("WEBRTC_TURN_CREDENTIAL", raising=False)
+    app = build_app(tmp_path, monkeypatch)
+    quiz = create_sample_quiz(title="Live Relay Warning Quiz", quiz_code="LIVERLY", monitoring_enabled=True, status="published")
+    client = app.test_client()
+
+    login_response = login(
+        client,
+        role="admin",
+        email=ADMIN_EMAIL,
+        password=ADMIN_PASSWORD,
+    )
+    assert login_response.status_code == 302
+
+    response = client.get(f"/ActivityMonitor?live=1&liveQuizId={quiz['id']}")
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert "TURN relay not configured" in html
+    assert "cross-network live camera feeds can fail" in html
+
+
+def test_live_view_warns_when_turn_relay_config_is_incomplete(tmp_path, monkeypatch):
+    monkeypatch.delenv("WEBRTC_ICE_SERVERS_JSON", raising=False)
+    monkeypatch.setenv("WEBRTC_TURN_URLS", "turn:relay.example.com:3478?transport=udp")
+    monkeypatch.delenv("WEBRTC_TURN_USERNAME", raising=False)
+    monkeypatch.delenv("WEBRTC_TURN_CREDENTIAL", raising=False)
+    app = build_app(tmp_path, monkeypatch)
+    quiz = create_sample_quiz(title="Live Relay Incomplete Quiz", quiz_code="LIVEWARN2", monitoring_enabled=True, status="published")
+    client = app.test_client()
+
+    login_response = login(
+        client,
+        role="admin",
+        email=ADMIN_EMAIL,
+        password=ADMIN_PASSWORD,
+    )
+    assert login_response.status_code == 302
+
+    response = client.get(f"/ActivityMonitor?live=1&liveQuizId={quiz['id']}")
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert "TURN relay configuration incomplete" in html
+    assert "username/credential pair" in html
+
+
+def test_live_monitor_broadcasts_detection_updates_to_instructor(tmp_path, monkeypatch):
+    app = build_app(tmp_path, monkeypatch)
+    if not app_module.socketio:
+        return
+
+    class FakeCv2:
+        IMREAD_COLOR = 1
+
+        @staticmethod
+        def imdecode(_array, _flag):
+            return np.zeros((480, 640, 3), dtype=np.uint8)
+
+    class FakeArrayTensor:
+        def __init__(self, value):
+            self.value = np.array(value, dtype=float)
+
+        def cpu(self):
+            return self
+
+        def numpy(self):
+            return self.value
+
+    class FakeScalarTensor:
+        def __init__(self, value):
+            self.value = value
+
+        def cpu(self):
+            return self
+
+        def item(self):
+            return self.value
+
+    class FakeBox:
+        def __init__(self, bbox, confidence, class_id):
+            self.xyxy = [FakeArrayTensor(bbox)]
+            self.conf = [FakeScalarTensor(confidence)]
+            self.cls = [FakeScalarTensor(class_id)]
+
+    class FakeResult:
+        def __init__(self, boxes):
+            self.boxes = boxes
+
+    class FakeModel:
+        names = {0: "cheat"}
+
+        def predict(self, **_kwargs):
+            return [FakeResult([FakeBox([32, 24, 320, 300], 0.91, 0)])]
+
+    monkeypatch.setattr(app_module, "cv2", FakeCv2)
+    monkeypatch.setattr(app_module, "YOLO", lambda _path: FakeModel())
+
+    now = datetime.now()
+    quiz = create_sample_quiz(
+        title="Realtime Detection Quiz",
+        quiz_code="RTC002",
+        monitoring_enabled=True,
+        status="published",
+        scheduled_start=(now - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M"),
+        scheduled_end=(now + timedelta(minutes=25)).strftime("%Y-%m-%d %H:%M"),
+    )
+    student = data_module.get_user_by_email(STUDENT_EMAIL)
+    assert student is not None
+    attempt_id = data_module.ensure_quiz_attempt_in_progress(quiz["id"], student["id"], True)
+
+    admin_http = app.test_client()
+    student_http = app.test_client()
+    admin_login = login(
+        admin_http,
+        role="admin",
+        email=ADMIN_EMAIL,
+        password=ADMIN_PASSWORD,
+    )
+    student_login = login(
+        student_http,
+        role="user",
+        email=STUDENT_EMAIL,
+        password=STUDENT_PASSWORD,
+    )
+    assert admin_login.status_code == 302
+    assert student_login.status_code == 302
+
+    admin_socket = app_module.socketio.test_client(app, flask_test_client=admin_http)
+    student_socket = app_module.socketio.test_client(app, flask_test_client=student_http)
+
+    assert admin_socket.is_connected()
+    assert student_socket.is_connected()
+
+    admin_socket.emit("join_monitor_room", {"quizId": quiz["id"], "role": "admin", "cameraOn": False})
+    student_socket.emit(
+        "join_monitor_room",
+        {"quizId": quiz["id"], "role": "user", "attemptId": attempt_id, "cameraOn": True},
+    )
+    admin_socket.get_received()
+    student_socket.get_received()
+
+    with student_http.session_transaction() as session_state:
+        csrf_token = str(session_state["_csrf_token"])
+
+    response = student_http.post(
+        "/detect-face",
+        json={
+            "image": "data:image/jpeg;base64,ZmFrZQ==",
+            "quizId": quiz["id"],
+            "attemptId": attempt_id,
+        },
+        headers={"X-CSRF-Token": csrf_token},
+    )
+    payload = response.get_json()
+    admin_events = admin_socket.get_received()
+
+    assert response.status_code == 200
+    assert payload["detection"]["state"] == "cheat"
+
+    detection_event = next((event for event in admin_events if event["name"] == "monitor_detection_update"), None)
+    assert detection_event is not None
+    detection_participant = detection_event["args"][0]
+    assert detection_participant["attempt_id"] == attempt_id
+    assert detection_participant["camera_on"] is True
+    assert detection_participant["latest_detection"]["state"] == "cheat"
+    assert detection_participant["latest_detection"]["flag_level"] == "high"
+    assert detection_participant["latest_detection"]["source_width"] == 640
+    assert detection_participant["latest_detection"]["source_height"] == 480
+    assert detection_participant["latest_detection"]["detections"][0]["bbox"] == [32.0, 24.0, 320.0, 300.0]
+    assert any(event["name"] == "activity_log_created" for event in admin_events)
 
     student_socket.disconnect()
     admin_socket.disconnect()

@@ -36,7 +36,7 @@ except ImportError:
 
 try:
     from ultralytics import YOLO
-except ImportError:
+except Exception:
     YOLO = None
 
 try:
@@ -116,6 +116,7 @@ if SOCKETIO_ASYNC_MODE in {"", "auto"}:
 socketio = SocketIO(async_mode=SOCKETIO_ASYNC_MODE) if SocketIO else None
 _monitor_rooms: dict[str, dict[str, dict]] = {}
 _detection_event_cache: dict[str, datetime] = {}
+DEFAULT_WEBRTC_STUN_URLS = ("stun:stun.l.google.com:19302",)
 
 ACTIVITY_EVENT_LABELS = {
     "cheat": "Cheat Detected",
@@ -177,6 +178,183 @@ def attempt_status_label(status: str | None) -> str:
 def attempt_status_class(status: str | None) -> str:
     normalized = str(status or "").strip().lower()
     return ATTEMPT_STATUS_CLASSES.get(normalized, "neutral")
+
+
+def _env_flag(name: str, default: bool = False) -> bool:
+    raw_value = os.environ.get(name)
+    if raw_value is None:
+        return default
+    return raw_value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _split_env_items(raw_value: str | None) -> list[str]:
+    values: list[str] = []
+    seen: set[str] = set()
+    for item in re.split(r"[\s,]+", str(raw_value or "").strip()):
+        normalized = item.strip()
+        if not normalized or normalized in seen:
+            continue
+        values.append(normalized)
+        seen.add(normalized)
+    return values
+
+
+def _normalize_ice_server_urls(raw_urls: object) -> list[str]:
+    urls: list[str] = []
+    if isinstance(raw_urls, str):
+        return _split_env_items(raw_urls)
+    if not isinstance(raw_urls, list):
+        return urls
+
+    seen: set[str] = set()
+    for item in raw_urls:
+        normalized = str(item or "").strip()
+        if not normalized or normalized in seen:
+            continue
+        urls.append(normalized)
+        seen.add(normalized)
+    return urls
+
+
+def _is_turn_url(url: object) -> bool:
+    return isinstance(url, str) and url.strip().lower().startswith(("turn:", "turns:"))
+
+
+def _normalize_ice_server(raw_server: object) -> dict[str, object] | None:
+    if not isinstance(raw_server, dict):
+        return None
+
+    urls = _normalize_ice_server_urls(raw_server.get("urls"))
+    if not urls:
+        return None
+
+    normalized_server: dict[str, object] = {"urls": urls}
+    username = str(raw_server.get("username", "") or "").strip()
+    credential = str(raw_server.get("credential", "") or "").strip()
+    credential_type = str(raw_server.get("credentialType", "") or "").strip().lower()
+    if username:
+        normalized_server["username"] = username
+    if credential:
+        normalized_server["credential"] = credential
+    if credential_type in {"password", "oauth"}:
+        normalized_server["credentialType"] = credential_type
+    return normalized_server
+
+
+def _sanitize_webrtc_ice_servers(ice_servers: list[dict[str, object]]) -> tuple[list[dict[str, object]], bool, bool]:
+    sanitized_servers: list[dict[str, object]] = []
+    saw_turn_urls = False
+    has_valid_turn_relay = False
+
+    for server in ice_servers:
+        urls = _normalize_ice_server_urls(server.get("urls"))
+        if not urls:
+            continue
+
+        stun_urls = [url for url in urls if not _is_turn_url(url)]
+        turn_urls = [url for url in urls if _is_turn_url(url)]
+
+        if stun_urls:
+            sanitized_servers.append({"urls": stun_urls})
+
+        if not turn_urls:
+            continue
+
+        saw_turn_urls = True
+        username = str(server.get("username", "") or "").strip()
+        credential = str(server.get("credential", "") or "").strip()
+        if not username or not credential:
+            continue
+
+        has_valid_turn_relay = True
+        turn_server: dict[str, object] = {
+            "urls": turn_urls,
+            "username": username,
+            "credential": credential,
+        }
+        credential_type = str(server.get("credentialType", "") or "").strip().lower()
+        if credential_type in {"password", "oauth"}:
+            turn_server["credentialType"] = credential_type
+        sanitized_servers.append(turn_server)
+
+    return sanitized_servers, saw_turn_urls, has_valid_turn_relay
+
+
+def load_webrtc_ice_servers() -> list[dict[str, object]]:
+    raw_json = os.environ.get("WEBRTC_ICE_SERVERS_JSON", "").strip()
+    configured_servers: list[dict[str, object]] = []
+    if raw_json:
+        try:
+            decoded = json.loads(raw_json)
+        except json.JSONDecodeError:
+            decoded = []
+        entries = decoded if isinstance(decoded, list) else [decoded]
+        for entry in entries:
+            normalized_server = _normalize_ice_server(entry)
+            if normalized_server:
+                configured_servers.append(normalized_server)
+        if configured_servers:
+            return configured_servers
+
+    ice_servers: list[dict[str, object]] = []
+    stun_urls = _split_env_items(os.environ.get("WEBRTC_STUN_URLS", ""))
+    if not stun_urls:
+        stun_urls = list(DEFAULT_WEBRTC_STUN_URLS)
+    if stun_urls:
+        ice_servers.append({"urls": stun_urls})
+
+    turn_urls = _split_env_items(os.environ.get("WEBRTC_TURN_URLS", ""))
+    if turn_urls:
+        turn_server: dict[str, object] = {"urls": turn_urls}
+        turn_username = str(os.environ.get("WEBRTC_TURN_USERNAME", "") or "").strip()
+        turn_credential = str(os.environ.get("WEBRTC_TURN_CREDENTIAL", "") or "").strip()
+        if turn_username:
+            turn_server["username"] = turn_username
+        if turn_credential:
+            turn_server["credential"] = turn_credential
+        ice_servers.append(turn_server)
+
+    return ice_servers or [{"urls": list(DEFAULT_WEBRTC_STUN_URLS)}]
+
+
+def build_webrtc_runtime_config() -> dict[str, object]:
+    configured_servers = load_webrtc_ice_servers()
+    ice_servers, saw_turn_urls, has_turn_relay = _sanitize_webrtc_ice_servers(configured_servers)
+    if not ice_servers:
+        ice_servers = [{"urls": list(DEFAULT_WEBRTC_STUN_URLS)}]
+
+    if has_turn_relay:
+        turn_relay_status = "configured"
+        turn_relay_message = ""
+    elif saw_turn_urls:
+        turn_relay_status = "incomplete"
+        turn_relay_message = (
+            "TURN relay settings are incomplete. Add both TURN URLs and the matching username/credential pair "
+            "before expecting cross-network live camera feeds to work reliably."
+        )
+    else:
+        turn_relay_status = "missing"
+        turn_relay_message = (
+            "TURN relay is not configured. Same-network feeds may work, but cross-network live camera feeds can fail "
+            "until TURN settings are added."
+        )
+
+    raw_pool_size = str(os.environ.get("WEBRTC_ICE_CANDIDATE_POOL_SIZE", "0") or "0").strip()
+    try:
+        ice_candidate_pool_size = max(0, min(int(raw_pool_size), 10))
+    except ValueError:
+        ice_candidate_pool_size = 0
+
+    return {
+        "rtcConfiguration": {
+            "iceServers": ice_servers,
+            "iceTransportPolicy": "relay" if _env_flag("WEBRTC_FORCE_RELAY") and has_turn_relay else "all",
+            "iceCandidatePoolSize": ice_candidate_pool_size,
+        },
+        "hasTurnRelay": has_turn_relay,
+        "turnRelayStatus": turn_relay_status,
+        "turnRelayMessage": turn_relay_message,
+    }
 
 
 def review_status_class(reviewed: bool) -> str:
@@ -349,6 +527,7 @@ def create_app() -> Flask:
     app.config["SESSION_COOKIE_NAME"] = "semcds_session"
     app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MAX_CONTENT_LENGTH", str(15 * 1024 * 1024)))
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
+    app.config["WEBRTC_RUNTIME_CONFIG"] = build_webrtc_runtime_config()
     init_database()
 
     if socketio:
@@ -492,6 +671,86 @@ def create_app() -> Flask:
             return True, f"Monitoring model ready: {DETECTION_MODEL_PATH.name}.{labels_hint}"
         except RuntimeError as exc:
             return False, str(exc)
+
+    def build_monitor_detection_payload(
+        detection_status: dict | None,
+        detections: list[dict] | None,
+        source_width: int,
+        source_height: int,
+    ) -> dict | None:
+        if not detection_status:
+            return None
+
+        normalized_detections: list[dict] = []
+        for item in detections or []:
+            bbox = item.get("bbox") or []
+            if len(bbox) != 4:
+                continue
+            normalized_detections.append(
+                {
+                    "bbox": [float(value or 0.0) for value in bbox[:4]],
+                    "confidence": float(item.get("confidence", 0.0) or 0.0),
+                    "label": str(item.get("label", "") or ""),
+                    "raw_label": str(item.get("raw_label", "") or ""),
+                    "behavior": str(item.get("behavior", "") or ""),
+                    "type": str(item.get("type", "") or ""),
+                }
+            )
+
+        return {
+            "state": str(detection_status.get("state", "") or "").strip().lower(),
+            "message": str(detection_status.get("message", "") or "").strip(),
+            "reason": detection_status.get("reason"),
+            "normal_count": int(detection_status.get("normal_count", 0) or 0),
+            "suspicious_count": int(detection_status.get("suspicious_count", 0) or 0),
+            "model_label": str(detection_status.get("model_label", "") or "").strip(),
+            "behavior_label": str(detection_status.get("behavior_label", "") or "").strip(),
+            "model_confidence": float(detection_status.get("model_confidence", 0.0) or 0.0),
+            "flag_level": str(detection_status.get("flag_level", "low") or "low").strip().lower(),
+            "timestamp": str(detection_status.get("timestamp", "") or "").strip(),
+            "source_width": max(0, int(source_width or 0)),
+            "source_height": max(0, int(source_height or 0)),
+            "detections": normalized_detections,
+        }
+
+    def update_live_monitor_detection(
+        quiz_id: str,
+        user_id: str,
+        attempt_id: str,
+        detection_status: dict | None,
+        detections: list[dict] | None,
+        source_width: int,
+        source_height: int,
+    ) -> None:
+        if not socketio or not quiz_id or not user_id or not attempt_id:
+            return
+
+        participants = _monitor_rooms.get(f"monitor:{quiz_id}", {})
+        if not participants:
+            return
+
+        detection_payload = build_monitor_detection_payload(
+            detection_status,
+            detections,
+            source_width,
+            source_height,
+        )
+        if not detection_payload:
+            return
+
+        for participant in participants.values():
+            if participant.get("role") != "user":
+                continue
+            participant_attempt_id = str(participant.get("attempt_id", "")).strip()
+            participant_user_id = str(participant.get("user_id", "")).strip()
+            if participant_attempt_id != attempt_id and participant_user_id != user_id:
+                continue
+            participant["latest_detection"] = detection_payload
+            socketio.emit(
+                "monitor_detection_update",
+                participant_payload(participant),
+                to=f"monitor:{quiz_id}",
+            )
 
     def _is_google_oauth_configured() -> bool:
         return bool(os.environ.get("GOOGLE_CLIENT_ID", "").strip() and os.environ.get("GOOGLE_CLIENT_SECRET", "").strip())
@@ -1515,6 +1774,7 @@ def create_app() -> Flask:
             "current_role": role,
             "current_user": current_user,
             "current_endpoint": request.endpoint,
+            "webrtc_runtime_config": app.config["WEBRTC_RUNTIME_CONFIG"],
         }
 
     def role_required(*allowed_roles):
@@ -2668,6 +2928,18 @@ def create_app() -> Flask:
             and attempt.get("status") == "in_progress"
         )
 
+        if valid_attempt and user:
+            frame_height, frame_width = frame.shape[:2]
+            update_live_monitor_detection(
+                quiz_id,
+                str(user.get("id", "")).strip(),
+                attempt_id,
+                detection_status,
+                detections,
+                frame_width,
+                frame_height,
+            )
+
         created_log = None
         if valid_attempt and event_type == "cheat" and _should_log_detection_event(attempt_id, event_type):
             created_log = create_activity_log(
@@ -2971,6 +3243,7 @@ def create_app() -> Flask:
                 "display_name": participant.get("display_name", ""),
                 "email": participant.get("email", ""),
                 "camera_on": bool(participant.get("camera_on", False)),
+                "latest_detection": participant.get("latest_detection") or None,
             }
 
         @socketio.on("join_monitor_room")
@@ -3014,6 +3287,7 @@ def create_app() -> Flask:
                 "display_name": display_name,
                 "email": (current_user or {}).get("email", ""),
                 "camera_on": bool((data or {}).get("cameraOn", False) and role == "user" and active_attempt),
+                "latest_detection": None,
             }
 
             emit(
@@ -3042,6 +3316,8 @@ def create_app() -> Flask:
                 camera_on = False
 
             participant["camera_on"] = camera_on
+            if not camera_on:
+                participant["latest_detection"] = None
             emit("participant_updated", participant_payload(participant), room=room_name(quiz_id))
 
         @socketio.on("webrtc_offer")

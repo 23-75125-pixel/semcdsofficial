@@ -12,6 +12,18 @@ services:
         value: 0.0.0.0
       - key: SOCKETIO_ASYNC_MODE
         value: eventlet
+      - key: WEBRTC_ICE_SERVERS_JSON
+        sync: false
+      - key: WEBRTC_STUN_URLS
+        sync: false
+      - key: WEBRTC_TURN_URLS
+        sync: false
+      - key: WEBRTC_TURN_USERNAME
+        sync: false
+      - key: WEBRTC_TURN_CREDENTIAL
+        sync: false
+      - key: WEBRTC_FORCE_RELAY
+        value: "0"
       - key: DATABASE_BACKEND
         value: sqlite
       - key: DB_PATH

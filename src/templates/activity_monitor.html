@@ -490,6 +490,12 @@
                         <h3>Live Camera Feed</h3>
                         <span id="camera-feed-count" class="status-badge neutral">0 Live</span>
                     </div>
+                    {% if webrtc_runtime_config.turnRelayStatus != 'configured' %}
+                    <div class="schedule-message" style="margin-top:0;">
+                        <strong>{% if webrtc_runtime_config.turnRelayStatus == 'incomplete' %}TURN relay configuration incomplete{% else %}TURN relay not configured{% endif %}</strong>
+                        <p style="margin:0.35rem 0 0;">{{ webrtc_runtime_config.turnRelayMessage }}</p>
+                    </div>
+                    {% endif %}
                     <div id="camera-monitoring-error" class="schedule-message blocked live-monitoring-error" style="display:none;"></div>
                     <div id="camera-feed-grid" class="live-camera-grid">
                         <article class="panel camera-slot placeholder">
@@ -513,6 +519,7 @@
 {% endif %}
 
 {% if live_mode and realtime_enabled %}
+<script id="webrtc-config" type="application/json">{{ webrtc_runtime_config|tojson }}</script>
 <script src="https://cdn.socket.io/4.7.5/socket.io.min.js" crossorigin="anonymous"></script>
 <script>
 document.addEventListener("DOMContentLoaded", () => {
@@ -531,6 +538,60 @@ document.addEventListener("DOMContentLoaded", () => {
     const peerRetryTimers = new Map();
     const LIVE_TILE_ASPECT_RATIO = 16 / 9;
     const LIVE_GRID_GAP_PX = 14;
+    const webrtcConfigElement = document.getElementById("webrtc-config");
+    const webrtcRuntimeConfig = webrtcConfigElement ? JSON.parse(webrtcConfigElement.textContent) : {};
+    const rtcConfiguration = webrtcRuntimeConfig.rtcConfiguration || {
+        iceServers: [{ urls: ["stun:stun.l.google.com:19302"] }],
+        iceTransportPolicy: "all",
+        iceCandidatePoolSize: 0,
+    };
+    const pendingRemoteIceCandidates = new Map();
+
+    function createPeerConnection() {
+        return new RTCPeerConnection(rtcConfiguration);
+    }
+
+    function queueRemoteIceCandidate(peerId, candidate) {
+        if (!peerId || !candidate) {
+            return;
+        }
+        const pendingCandidates = pendingRemoteIceCandidates.get(peerId) || [];
+        pendingCandidates.push(candidate);
+        pendingRemoteIceCandidates.set(peerId, pendingCandidates);
+    }
+
+    async function flushRemoteIceCandidates(peerId, pc) {
+        if (!peerId || !pc || !pc.remoteDescription) {
+            return;
+        }
+        const pendingCandidates = pendingRemoteIceCandidates.get(peerId) || [];
+        if (!pendingCandidates.length) {
+            return;
+        }
+        pendingRemoteIceCandidates.delete(peerId);
+        for (const candidate of pendingCandidates) {
+            try {
+                await pc.addIceCandidate(new RTCIceCandidate(candidate));
+            } catch (_) {
+                // Ignore transient ICE errors while peers negotiate.
+            }
+        }
+    }
+
+    async function addRemoteIceCandidate(peerId, pc, candidate) {
+        if (!peerId || !candidate) {
+            return;
+        }
+        if (!pc || !pc.remoteDescription) {
+            queueRemoteIceCandidate(peerId, candidate);
+            return;
+        }
+        try {
+            await pc.addIceCandidate(new RTCIceCandidate(candidate));
+        } catch (_) {
+            // Ignore transient ICE errors while peers negotiate.
+        }
+    }
 
     function getStudentParticipants() {
         return Array.from(participants.values()).filter((participant) => participant && participant.role === "user");
@@ -586,6 +647,7 @@ document.addEventListener("DOMContentLoaded", () => {
         feedGrid.style.setProperty("--live-tile-width", `${bestLayout.tileWidth}px`);
         feedGrid.style.setProperty("--live-grid-max", `${Math.min(bestLayout.occupiedWidth, availableWidth)}px`);
         feedGrid.dataset.count = String(tileCount);
+        tiles.forEach((tile) => renderDetectionOverlay(tile));
     }
 
     function updateCount() {
@@ -616,6 +678,17 @@ document.addEventListener("DOMContentLoaded", () => {
         errorBox.textContent = "";
     }
 
+    function peerConnectionFailureMessage(participant) {
+        const studentName = participant && participant.display_name ? participant.display_name : "Student";
+        if (webrtcRuntimeConfig.hasTurnRelay) {
+            return `${studentName}: camera stream could not be connected.`;
+        }
+        if (webrtcRuntimeConfig.turnRelayStatus === "incomplete") {
+            return `${studentName}: camera stream could not be connected across networks. Complete the TURN relay username and credential settings.`;
+        }
+        return `${studentName}: camera stream could not be connected across networks. Configure a TURN relay.`;
+    }
+
     function clearPeerRetry(sid) {
         const timerId = peerRetryTimers.get(sid);
         if (timerId) {
@@ -637,6 +710,120 @@ document.addEventListener("DOMContentLoaded", () => {
             : "Student joined this quiz. Waiting for camera access.";
     }
 
+    function humanizeDetectionLabel(rawValue) {
+        const value = String(rawValue || "").replace(/_/g, " ").trim();
+        if (!value) return "";
+        return value.charAt(0).toUpperCase() + value.slice(1);
+    }
+
+    function detectionBadgeText(participant) {
+        const detection = participant && participant.latest_detection ? participant.latest_detection : null;
+        if (!participant || !participant.camera_on) {
+            return "Model: idle";
+        }
+        if (!detection) {
+            return "Model: waiting";
+        }
+
+        const label = humanizeDetectionLabel(
+            detection.behavior_label || detection.model_label || detection.message || detection.state || "waiting"
+        );
+        const confidence = Math.round(Number(detection.model_confidence || 0) * 100);
+        return confidence > 0 ? `Model: ${label} (${confidence}%)` : `Model: ${label}`;
+    }
+
+    function resizeDetectionCanvas(tile) {
+        if (!tile || !tile.overlayCanvas) return;
+        const displayW = Math.max(1, Math.round(tile.overlayCanvas.clientWidth));
+        const displayH = Math.max(1, Math.round(tile.overlayCanvas.clientHeight));
+        if (tile.overlayCanvas.width !== displayW || tile.overlayCanvas.height !== displayH) {
+            tile.overlayCanvas.width = displayW;
+            tile.overlayCanvas.height = displayH;
+        }
+    }
+
+    function clearDetectionOverlay(tile) {
+        if (!tile || !tile.overlayCanvas || !tile.overlayCtx) return;
+        resizeDetectionCanvas(tile);
+        tile.overlayCtx.clearRect(0, 0, tile.overlayCanvas.width, tile.overlayCanvas.height);
+    }
+
+    function renderDetectionOverlay(tile) {
+        if (!tile || !tile.overlayCanvas || !tile.overlayCtx) return;
+
+        const participant = participants.get(tile.card.dataset.participantSid || "");
+        const detection = participant && participant.latest_detection ? participant.latest_detection : null;
+        const detections = (detection && detection.detections) || [];
+        const sourceWidth = Number((detection && detection.source_width) || 0);
+        const sourceHeight = Number((detection && detection.source_height) || 0);
+        const hasLiveStream = Boolean(tile.video && tile.video.srcObject && !tile.video.hidden);
+
+        clearDetectionOverlay(tile);
+        if (!hasLiveStream || !detections.length || !sourceWidth || !sourceHeight) {
+            return;
+        }
+
+        const displayW = tile.overlayCanvas.width;
+        const displayH = tile.overlayCanvas.height;
+        const scale = Math.max(displayW / sourceWidth, displayH / sourceHeight);
+        const renderedW = sourceWidth * scale;
+        const renderedH = sourceHeight * scale;
+        const offsetX = (displayW - renderedW) / 2;
+        const offsetY = (displayH - renderedH) / 2;
+
+        detections.forEach((det) => {
+            const bbox = det.bbox || [];
+            if (bbox.length !== 4) return;
+
+            const x1 = Number(bbox[0] || 0) * scale + offsetX;
+            const y1 = Number(bbox[1] || 0) * scale + offsetY;
+            const x2 = Number(bbox[2] || 0) * scale + offsetX;
+            const y2 = Number(bbox[3] || 0) * scale + offsetY;
+            const w = x2 - x1;
+            const h = y2 - y1;
+
+            const isNormal = String(det.behavior || det.type || "").toLowerCase() === "normal";
+            const lineColor = isNormal ? "#22c55e" : "#ef4444";
+            const fillColor = isNormal ? "rgba(34, 197, 94, 0.16)" : "rgba(239, 68, 68, 0.18)";
+
+            tile.overlayCtx.fillStyle = fillColor;
+            tile.overlayCtx.fillRect(x1, y1, w, h);
+
+            tile.overlayCtx.strokeStyle = lineColor;
+            tile.overlayCtx.lineWidth = 2;
+            tile.overlayCtx.strokeRect(x1, y1, w, h);
+
+            const label = `${humanizeDetectionLabel(det.raw_label || det.label || det.type || "face")} ${Math.round(Number(det.confidence || 0) * 100)}%`;
+            tile.overlayCtx.font = "bold 12px Manrope, sans-serif";
+            const textW = tile.overlayCtx.measureText(label).width;
+            const textX = Math.max(0, x1);
+            const textY = Math.max(18, y1 - 6);
+
+            tile.overlayCtx.fillStyle = lineColor;
+            tile.overlayCtx.fillRect(textX - 1, textY - 14, textW + 10, 18);
+            tile.overlayCtx.fillStyle = "#ffffff";
+            tile.overlayCtx.fillText(label, textX + 4, textY);
+        });
+    }
+
+    function renderDetectionState(participant, tile) {
+        if (!tile || !tile.detectionBadge) {
+            return;
+        }
+
+        const detection = participant && participant.latest_detection ? participant.latest_detection : null;
+        const normalizedState = String((detection && detection.state) || "").toLowerCase();
+        let badgeState = "idle";
+        if (participant && participant.camera_on) {
+            badgeState = normalizedState === "cheat" ? "cheat" : normalizedState === "normal" ? "normal" : "pending";
+        }
+
+        tile.card.dataset.detectionState = badgeState;
+        tile.detectionBadge.dataset.state = badgeState;
+        tile.detectionBadge.textContent = detectionBadgeText(participant);
+        renderDetectionOverlay(tile);
+    }
+
     function renderTileState(participant, tile, hasLiveStream = false) {
         if (!tile) {
             return;
@@ -649,6 +836,7 @@ document.addEventListener("DOMContentLoaded", () => {
         tile.video.hidden = !liveStream;
         tile.emptyState.hidden = liveStream;
         tile.emptyState.textContent = participantEmptyMessage(participant);
+        renderDetectionState(participant, tile);
     }
 
     function ensureTile(participant) {
@@ -684,9 +872,19 @@ document.addEventListener("DOMContentLoaded", () => {
         frame.className = "camera-slot-frame";
         frame.appendChild(video);
 
+        const overlayCanvas = document.createElement("canvas");
+        overlayCanvas.className = "camera-slot-detection-overlay";
+        overlayCanvas.setAttribute("aria-hidden", "true");
+        frame.appendChild(overlayCanvas);
+
         const emptyState = document.createElement("div");
         emptyState.className = "camera-slot-empty";
         frame.appendChild(emptyState);
+
+        const detectionBadge = document.createElement("span");
+        detectionBadge.className = "camera-slot-detection-badge";
+        detectionBadge.textContent = "Model: waiting";
+        frame.appendChild(detectionBadge);
 
         card.appendChild(name);
         card.appendChild(frame);
@@ -698,7 +896,19 @@ document.addEventListener("DOMContentLoaded", () => {
             feedGrid.appendChild(card);
         }
 
-        const tile = { card, video, nameLabel, statePill, emptyState };
+        const tile = {
+            card,
+            frame,
+            video,
+            nameLabel,
+            statePill,
+            emptyState,
+            detectionBadge,
+            overlayCanvas,
+            overlayCtx: overlayCanvas.getContext("2d"),
+        };
+        video.addEventListener("loadedmetadata", () => renderDetectionOverlay(tile));
+        video.addEventListener("resize", () => renderDetectionOverlay(tile));
         tiles.set(participant.sid, tile);
         renderTileState(participant, tile, false);
         updateCount();
@@ -733,6 +943,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function closePeer(sid, { removeTile: shouldRemoveTile = false } = {}) {
         clearPeerRetry(sid);
+        pendingRemoteIceCandidates.delete(sid);
         const pc = peers.get(sid);
         if (pc) {
             pc.__closingManually = true;
@@ -802,9 +1013,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const tile = ensureTile(participant);
         renderTileState(participant, tile, false);
 
-        const pc = new RTCPeerConnection({
-            iceServers: [{ urls: ["stun:stun.l.google.com:19302"] }],
-        });
+        const pc = createPeerConnection();
 
         clearPeerRetry(participant.sid);
         peers.set(participant.sid, pc);
@@ -836,6 +1045,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 return;
             }
             if (["failed", "disconnected"].includes(pc.connectionState)) {
+                showError(peerConnectionFailureMessage(participants.get(participant.sid) || participant));
                 closePeer(participant.sid);
                 schedulePeerReconnect(participants.get(participant.sid));
             } else if (pc.connectionState === "closed") {
@@ -889,6 +1099,11 @@ document.addEventListener("DOMContentLoaded", () => {
         syncParticipant(participant);
     });
 
+    socket.on("monitor_detection_update", (participant) => {
+        if (!participant || participant.quiz_id !== quizId) return;
+        syncParticipant(participant);
+    });
+
     socket.on("participant_left", (payload) => {
         const sid = (payload || {}).sid;
         if (!sid) return;
@@ -908,7 +1123,9 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!pc || !payload.description) return;
         try {
             await pc.setRemoteDescription(new RTCSessionDescription(payload.description));
+            await flushRemoteIceCandidates(sid, pc);
         } catch (_) {
+            showError(peerConnectionFailureMessage(participants.get(sid)));
             closePeer(sid);
             schedulePeerReconnect(participants.get(sid));
         }
@@ -916,13 +1133,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
     socket.on("webrtc_ice_candidate", async (payload) => {
         const sid = payload.senderSid;
-        const pc = peers.get(sid);
-        if (!pc || !payload.candidate) return;
-        try {
-            await pc.addIceCandidate(new RTCIceCandidate(payload.candidate));
-        } catch (_) {
-            // Ignore transient ICE errors while peers negotiate.
-        }
+        if (!sid || !payload.candidate) return;
+        const pc = peers.get(sid) || null;
+        await addRemoteIceCandidate(sid, pc, payload.candidate);
     });
 
     socket.on("monitor_error", (payload) => {

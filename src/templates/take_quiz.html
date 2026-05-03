@@ -91,6 +91,12 @@
                 <span id="detection-debug-badge" class="status-badge">Model: waiting...</span>
             </div>
         </div>
+        {% if realtime_enabled and webrtc_runtime_config.turnRelayStatus != 'configured' %}
+        <div class="schedule-message" style="margin-top:0;margin-bottom:0.9rem;">
+            <strong>{% if webrtc_runtime_config.turnRelayStatus == 'incomplete' %}TURN relay configuration incomplete{% else %}TURN relay not configured{% endif %}</strong>
+            <p style="margin:0.35rem 0 0;">{{ webrtc_runtime_config.turnRelayMessage }}</p>
+        </div>
+        {% endif %}
         <div style="position:relative;overflow:hidden;border-radius:20px;background:#0f172a;min-height:260px;">
             <video id="student-camera-preview" autoplay muted playsinline style="width:100%;height:100%;max-height:420px;object-fit:cover;background:#0f172a;"></video>
             <canvas id="student-detection-overlay" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;"></canvas>
@@ -396,6 +402,7 @@ document.addEventListener("DOMContentLoaded", () => {
 </script>
 
 {% if quiz.monitoring_enabled and realtime_enabled %}
+<script id="webrtc-config" type="application/json">{{ webrtc_runtime_config|tojson }}</script>
 <script src="https://cdn.socket.io/4.7.5/socket.io.min.js" crossorigin="anonymous"></script>
 <script>
 document.addEventListener("DOMContentLoaded", () => {
@@ -428,9 +435,63 @@ document.addEventListener("DOMContentLoaded", () => {
     const captureCanvas = document.createElement("canvas");
     const captureContext = captureCanvas.getContext("2d");
     const localPreview = document.createElement("video");
+    const webrtcConfigElement = document.getElementById("webrtc-config");
+    const webrtcRuntimeConfig = webrtcConfigElement ? JSON.parse(webrtcConfigElement.textContent) : {};
+    const rtcConfiguration = webrtcRuntimeConfig.rtcConfiguration || {
+        iceServers: [{ urls: ["stun:stun.l.google.com:19302"] }],
+        iceTransportPolicy: "all",
+        iceCandidatePoolSize: 0,
+    };
+    const pendingRemoteIceCandidates = new Map();
     localPreview.autoplay = true;
     localPreview.muted = true;
     localPreview.playsInline = true;
+
+    function createPeerConnection() {
+        return new RTCPeerConnection(rtcConfiguration);
+    }
+
+    function queueRemoteIceCandidate(peerId, candidate) {
+        if (!peerId || !candidate) {
+            return;
+        }
+        const pendingCandidates = pendingRemoteIceCandidates.get(peerId) || [];
+        pendingCandidates.push(candidate);
+        pendingRemoteIceCandidates.set(peerId, pendingCandidates);
+    }
+
+    async function flushRemoteIceCandidates(peerId, pc) {
+        if (!peerId || !pc || !pc.remoteDescription) {
+            return;
+        }
+        const pendingCandidates = pendingRemoteIceCandidates.get(peerId) || [];
+        if (!pendingCandidates.length) {
+            return;
+        }
+        pendingRemoteIceCandidates.delete(peerId);
+        for (const candidate of pendingCandidates) {
+            try {
+                await pc.addIceCandidate(new RTCIceCandidate(candidate));
+            } catch (_) {
+                // Ignore transient ICE errors during negotiation.
+            }
+        }
+    }
+
+    async function addRemoteIceCandidate(peerId, pc, candidate) {
+        if (!peerId || !candidate) {
+            return;
+        }
+        if (!pc || !pc.remoteDescription) {
+            queueRemoteIceCandidate(peerId, candidate);
+            return;
+        }
+        try {
+            await pc.addIceCandidate(new RTCIceCandidate(candidate));
+        } catch (_) {
+            // Ignore transient ICE errors during negotiation.
+        }
+    }
 
     function setStatus(message) {
         if (monitoringStatus) {
@@ -442,6 +503,16 @@ document.addEventListener("DOMContentLoaded", () => {
         if (detectionDebugBadge) {
             detectionDebugBadge.textContent = text;
         }
+    }
+
+    function webrtcConnectionFailureMessage() {
+        if (webrtcRuntimeConfig.hasTurnRelay) {
+            return "Unable to connect camera stream to the admin monitor.";
+        }
+        if (webrtcRuntimeConfig.turnRelayStatus === "incomplete") {
+            return "Unable to connect camera stream to the admin monitor. TURN relay settings are incomplete, so cross-network video can fail.";
+        }
+        return "Unable to connect camera stream to the admin monitor. TURN relay is not configured, so cross-network video can fail.";
     }
 
     function reportMonitorIssue(message, level = "medium", code = "camera_status", cooldownMs = 0) {
@@ -600,75 +671,20 @@ document.addEventListener("DOMContentLoaded", () => {
             reportMonitorIssue(message, "medium", "realtime_error");
         });
 
-        const handleWebrtcOffer = async (payload) => {
-            if (!payload || !payload.senderSid || !payload.description) {
-                return;
-            }
-            if (!cameraActive || !localStream) {
-                pendingWebrtcOffers.push(payload);
-                return;
-            }
-            const viewerSid = payload.senderSid;
-            let pc = peerConnections.get(viewerSid);
-            if (!pc) {
-                pc = new RTCPeerConnection({
-                    iceServers: [{ urls: ["stun:stun.l.google.com:19302"] }],
-                });
-                localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
-                pc.onicecandidate = (event) => {
-                    if (!event.candidate || !socket) return;
-                    socket.emit("webrtc_ice_candidate", {
-                        quizId,
-                        targetSid: viewerSid,
-                        candidate: event.candidate,
-                    });
-                };
-                pc.onconnectionstatechange = () => {
-                    if (["failed", "closed", "disconnected"].includes(pc.connectionState)) {
-                        if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
-                            reportMonitorIssue("Camera stream disconnected from the admin monitor.", "medium", "webrtc_stream_disconnected");
-                        }
-                        try {
-                            pc.close();
-                        } catch (_) {
-                            // Ignore close race conditions.
-                        }
-                        peerConnections.delete(viewerSid);
-                    }
-                };
-                peerConnections.set(viewerSid, pc);
-            }
-
-            try {
-                await pc.setRemoteDescription(new RTCSessionDescription(payload.description));
-                const answer = await pc.createAnswer();
-                await pc.setLocalDescription(answer);
-                socket.emit("webrtc_answer", {
-                    quizId,
-                    targetSid: viewerSid,
-                    description: pc.localDescription,
-                });
-            } catch (_) {
-                setStatus("connection error");
-                reportMonitorIssue("Unable to connect camera stream to the admin monitor.", "high", "webrtc_connection_error");
-            }
-        };
-
         socket.on("webrtc_offer", handleWebrtcOffer);
 
         socket.on("webrtc_ice_candidate", async (payload) => {
             const senderSid = payload && payload.senderSid;
-            const pc = senderSid ? peerConnections.get(senderSid) : null;
-            if (!pc || !payload.candidate) return;
-            try {
-                await pc.addIceCandidate(new RTCIceCandidate(payload.candidate));
-            } catch (_) {
-                // Ignore transient ICE errors during negotiation.
-            }
+            if (!senderSid || !payload.candidate) return;
+            const pc = peerConnections.get(senderSid) || null;
+            await addRemoteIceCandidate(senderSid, pc, payload.candidate);
         });
 
         socket.on("participant_left", (payload) => {
             const sid = payload && payload.sid;
+            if (sid) {
+                pendingRemoteIceCandidates.delete(sid);
+            }
             const pc = sid ? peerConnections.get(sid) : null;
             if (!pc) return;
             try {
@@ -678,6 +694,60 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             peerConnections.delete(sid);
         });
+    }
+
+    async function handleWebrtcOffer(payload) {
+        if (!payload || !payload.senderSid || !payload.description) {
+            return;
+        }
+        if (!cameraActive || !localStream) {
+            pendingWebrtcOffers.push(payload);
+            return;
+        }
+        const viewerSid = payload.senderSid;
+        let pc = peerConnections.get(viewerSid);
+        if (!pc) {
+            pc = createPeerConnection();
+            localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
+            pc.onicecandidate = (event) => {
+                if (!event.candidate || !socket) return;
+                socket.emit("webrtc_ice_candidate", {
+                    quizId,
+                    targetSid: viewerSid,
+                    candidate: event.candidate,
+                });
+            };
+            pc.onconnectionstatechange = () => {
+                if (["failed", "closed", "disconnected"].includes(pc.connectionState)) {
+                    if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
+                        reportMonitorIssue("Camera stream disconnected from the admin monitor.", "medium", "webrtc_stream_disconnected");
+                    }
+                    try {
+                        pc.close();
+                    } catch (_) {
+                        // Ignore close race conditions.
+                    }
+                    peerConnections.delete(viewerSid);
+                    pendingRemoteIceCandidates.delete(viewerSid);
+                }
+            };
+            peerConnections.set(viewerSid, pc);
+        }
+
+        try {
+            await pc.setRemoteDescription(new RTCSessionDescription(payload.description));
+            await flushRemoteIceCandidates(viewerSid, pc);
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            socket.emit("webrtc_answer", {
+                quizId,
+                targetSid: viewerSid,
+                description: pc.localDescription,
+            });
+        } catch (_) {
+            setStatus("connection error");
+            reportMonitorIssue(webrtcConnectionFailureMessage(), "high", "webrtc_connection_error");
+        }
     }
 
     async function sendDetectionFrame() {
@@ -848,6 +918,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         });
         peerConnections.clear();
+        pendingRemoteIceCandidates.clear();
         setStatus("off");
         setDebugBadge("Model: off");
         clearDetections();

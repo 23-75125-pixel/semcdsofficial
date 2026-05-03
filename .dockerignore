@@ -1,0 +1,15 @@
+.git
+.gitignore
+.pytest_cache/
+.venv/
+.venv311/
+.vscode/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.env
+database/*.db
+database/*.db-journal
+tests/
+stdout`
