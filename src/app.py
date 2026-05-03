@@ -117,6 +117,7 @@ socketio = SocketIO(async_mode=SOCKETIO_ASYNC_MODE) if SocketIO else None
 _monitor_rooms: dict[str, dict[str, dict]] = {}
 _detection_event_cache: dict[str, datetime] = {}
 DEFAULT_WEBRTC_STUN_URLS = ("stun:stun.l.google.com:19302",)
+LIVE_MONITOR_FRAME_MAX_DATA_URL_BYTES = 1_500_000
 
 ACTIVITY_EVENT_LABELS = {
     "cheat": "Cheat Detected",
@@ -677,6 +678,7 @@ def create_app() -> Flask:
         detections: list[dict] | None,
         source_width: int,
         source_height: int,
+        frame_image_data_url: str | None = None,
     ) -> dict | None:
         if not detection_status:
             return None
@@ -697,7 +699,7 @@ def create_app() -> Flask:
                 }
             )
 
-        return {
+        payload = {
             "state": str(detection_status.get("state", "") or "").strip().lower(),
             "message": str(detection_status.get("message", "") or "").strip(),
             "reason": detection_status.get("reason"),
@@ -713,6 +715,12 @@ def create_app() -> Flask:
             "detections": normalized_detections,
         }
 
+        frame_image = sanitize_live_monitor_frame(frame_image_data_url)
+        if frame_image:
+            payload["frame_image"] = frame_image
+
+        return payload
+
     def update_live_monitor_detection(
         quiz_id: str,
         user_id: str,
@@ -721,6 +729,7 @@ def create_app() -> Flask:
         detections: list[dict] | None,
         source_width: int,
         source_height: int,
+        frame_image_data_url: str | None = None,
     ) -> None:
         if not socketio or not quiz_id or not user_id or not attempt_id:
             return
@@ -734,6 +743,7 @@ def create_app() -> Flask:
             detections,
             source_width,
             source_height,
+            frame_image_data_url,
         )
         if not detection_payload:
             return
@@ -1188,6 +1198,17 @@ def create_app() -> Flask:
             return cv2.imdecode(array, cv2.IMREAD_COLOR)
         except Exception:
             return None
+
+    def sanitize_live_monitor_frame(data_url: str | None) -> str:
+        frame_data_url = str(data_url or "").strip()
+        if not frame_data_url or len(frame_data_url) > LIVE_MONITOR_FRAME_MAX_DATA_URL_BYTES:
+            return ""
+        if not frame_data_url.startswith("data:image/") or "," not in frame_data_url:
+            return ""
+        header, encoded = frame_data_url.split(",", 1)
+        if ";base64" not in header.lower() or not encoded:
+            return ""
+        return frame_data_url
 
     def normalize_schedule_input(raw_value: str) -> str:
         return raw_value.replace("T", " ").strip()
@@ -2938,6 +2959,7 @@ def create_app() -> Flask:
                 detections,
                 frame_width,
                 frame_height,
+                image_data,
             )
 
         created_log = None

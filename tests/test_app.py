@@ -1650,6 +1650,7 @@ def test_live_monitor_broadcasts_detection_updates_to_instructor(tmp_path, monke
     assert detection_participant["latest_detection"]["flag_level"] == "high"
     assert detection_participant["latest_detection"]["source_width"] == 640
     assert detection_participant["latest_detection"]["source_height"] == 480
+    assert detection_participant["latest_detection"]["frame_image"] == "data:image/jpeg;base64,ZmFrZQ=="
     assert detection_participant["latest_detection"]["detections"][0]["bbox"] == [32.0, 24.0, 320.0, 300.0]
     assert any(event["name"] == "activity_log_created" for event in admin_events)
 

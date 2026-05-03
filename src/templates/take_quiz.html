@@ -430,8 +430,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const pendingMonitorReports = [];
     const pendingWebrtcOffers = [];
     const monitorEventCooldowns = new Map();
-    const DETECTION_INTERVAL_MS = 900;
-    const DETECTION_MAX_FRAME_WIDTH = 960;
+    const DETECTION_INTERVAL_MS = 2000;
+    const DETECTION_MAX_FRAME_WIDTH = 640;
+    const DETECTION_JPEG_QUALITY = 0.55;
     const captureCanvas = document.createElement("canvas");
     const captureContext = captureCanvas.getContext("2d");
     const localPreview = document.createElement("video");
@@ -784,7 +785,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     "X-CSRF-Token": window.semcdsCsrfToken || "",
                 },
                 body: JSON.stringify({
-                    image: captureCanvas.toDataURL("image/jpeg", 0.82),
+                    image: captureCanvas.toDataURL("image/jpeg", DETECTION_JPEG_QUALITY),
                     quizId,
                     attemptId,
                 }),

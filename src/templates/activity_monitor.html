@@ -710,6 +710,38 @@ document.addEventListener("DOMContentLoaded", () => {
             : "Student joined this quiz. Waiting for camera access.";
     }
 
+    function tileHasPlayableVideo(tile) {
+        if (!tile || !tile.video || !tile.video.srcObject) {
+            return false;
+        }
+        return tile.video.readyState >= 2
+            && tile.video.videoWidth > 0
+            && tile.video.videoHeight > 0;
+    }
+
+    function tileHasFallbackFrame(tile) {
+        return Boolean(tile && tile.frameImage && tile.frameImage.getAttribute("src"));
+    }
+
+    function tileHasVisibleCameraFrame(tile) {
+        return tileHasPlayableVideo(tile) || tileHasFallbackFrame(tile);
+    }
+
+    function applyFallbackFrame(participant, tile) {
+        if (!tile || !tile.frameImage) {
+            return;
+        }
+        if (!participant || !participant.camera_on) {
+            tile.frameImage.removeAttribute("src");
+            tile.frameImage.hidden = true;
+            return;
+        }
+        const frameImage = participant.latest_detection && participant.latest_detection.frame_image;
+        if (frameImage && tile.frameImage.getAttribute("src") !== frameImage) {
+            tile.frameImage.src = frameImage;
+        }
+    }
+
     function humanizeDetectionLabel(rawValue) {
         const value = String(rawValue || "").replace(/_/g, " ").trim();
         if (!value) return "";
@@ -756,7 +788,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const detections = (detection && detection.detections) || [];
         const sourceWidth = Number((detection && detection.source_width) || 0);
         const sourceHeight = Number((detection && detection.source_height) || 0);
-        const hasLiveStream = Boolean(tile.video && tile.video.srcObject && !tile.video.hidden);
+        const hasLiveStream = tileHasVisibleCameraFrame(tile);
 
         clearDetectionOverlay(tile);
         if (!hasLiveStream || !detections.length || !sourceWidth || !sourceHeight) {
@@ -824,17 +856,23 @@ document.addEventListener("DOMContentLoaded", () => {
         renderDetectionOverlay(tile);
     }
 
-    function renderTileState(participant, tile, hasLiveStream = false) {
+    function renderTileState(participant, tile) {
         if (!tile) {
             return;
         }
-        const liveStream = hasLiveStream && Boolean(tile.video.srcObject);
+        applyFallbackFrame(participant, tile);
+        const liveStream = participant.camera_on && tileHasPlayableVideo(tile);
+        const fallbackFrame = participant.camera_on && !liveStream && tileHasFallbackFrame(tile);
+        const hasCameraFrame = liveStream || fallbackFrame;
         tile.card.dataset.participantSid = participant.sid;
         tile.nameLabel.textContent = participant.display_name || "Student";
-        tile.nameLabel.classList.toggle("idle", !liveStream);
-        tile.statePill.textContent = participantStateText(participant, liveStream);
+        tile.nameLabel.classList.toggle("idle", !hasCameraFrame);
+        tile.statePill.textContent = participantStateText(participant, hasCameraFrame);
         tile.video.hidden = !liveStream;
-        tile.emptyState.hidden = liveStream;
+        if (tile.frameImage) {
+            tile.frameImage.hidden = !fallbackFrame;
+        }
+        tile.emptyState.hidden = hasCameraFrame;
         tile.emptyState.textContent = participantEmptyMessage(participant);
         renderDetectionState(participant, tile);
     }
@@ -842,7 +880,7 @@ document.addEventListener("DOMContentLoaded", () => {
     function ensureTile(participant) {
         const existingTile = tiles.get(participant.sid);
         if (existingTile) {
-            renderTileState(participant, existingTile, Boolean(existingTile.video.srcObject));
+            renderTileState(participant, existingTile);
             return existingTile;
         }
 
@@ -868,8 +906,15 @@ document.addEventListener("DOMContentLoaded", () => {
         video.className = "camera-slot-video";
         video.hidden = true;
 
+        const frameImage = document.createElement("img");
+        frameImage.className = "camera-slot-frame-image";
+        frameImage.alt = "";
+        frameImage.decoding = "async";
+        frameImage.hidden = true;
+
         const frame = document.createElement("div");
         frame.className = "camera-slot-frame";
+        frame.appendChild(frameImage);
         frame.appendChild(video);
 
         const overlayCanvas = document.createElement("canvas");
@@ -899,6 +944,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const tile = {
             card,
             frame,
+            frameImage,
             video,
             nameLabel,
             statePill,
@@ -907,10 +953,21 @@ document.addEventListener("DOMContentLoaded", () => {
             overlayCanvas,
             overlayCtx: overlayCanvas.getContext("2d"),
         };
-        video.addEventListener("loadedmetadata", () => renderDetectionOverlay(tile));
-        video.addEventListener("resize", () => renderDetectionOverlay(tile));
+        const refreshTileMedia = () => {
+            const currentParticipant = participants.get(tile.card.dataset.participantSid || "");
+            if (currentParticipant) {
+                renderTileState(currentParticipant, tile);
+            }
+            renderDetectionOverlay(tile);
+        };
+        video.addEventListener("loadedmetadata", refreshTileMedia);
+        video.addEventListener("loadeddata", refreshTileMedia);
+        video.addEventListener("playing", refreshTileMedia);
+        video.addEventListener("resize", refreshTileMedia);
+        video.addEventListener("emptied", refreshTileMedia);
+        frameImage.addEventListener("load", refreshTileMedia);
         tiles.set(participant.sid, tile);
-        renderTileState(participant, tile, false);
+        renderTileState(participant, tile);
         updateCount();
         return tile;
     }
@@ -963,7 +1020,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         const participant = participants.get(sid);
         if (participant && participant.role === "user") {
-            renderTileState(participant, ensureTile(participant), false);
+            renderTileState(participant, ensureTile(participant));
             updateCount();
             return;
         }
@@ -1011,7 +1068,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (peers.has(participant.sid)) return;
 
         const tile = ensureTile(participant);
-        renderTileState(participant, tile, false);
+        renderTileState(participant, tile);
 
         const pc = createPeerConnection();
 
@@ -1022,10 +1079,17 @@ document.addEventListener("DOMContentLoaded", () => {
         pc.addTransceiver("audio", { direction: "recvonly" });
 
         pc.ontrack = (event) => {
+            if (event.track && event.track.kind !== "video") {
+                return;
+            }
             const latestParticipant = participants.get(participant.sid) || participant;
             const tile = ensureTile(latestParticipant);
-            tile.video.srcObject = event.streams[0];
-            renderTileState(latestParticipant, tile, true);
+            tile.video.srcObject = event.streams[0] || new MediaStream([event.track]);
+            if (event.track) {
+                event.track.onunmute = () => renderTileState(participants.get(participant.sid) || latestParticipant, tile);
+                event.track.onmute = () => renderTileState(participants.get(participant.sid) || latestParticipant, tile);
+            }
+            renderTileState(latestParticipant, tile);
             tile.video.play().catch(() => {
                 // Autoplay may still be blocked until the browser grants playback.
             });
