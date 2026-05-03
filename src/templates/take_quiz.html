@@ -1,0 +1,897 @@
+{% extends "base.html" %}
+{% block title %}SEMCDS | Take Quiz{% endblock %}
+{% block content %}
+{% if not access_allowed %}
+<section class="schedule-message blocked">
+    <strong>Quiz Locked</strong>
+    <p>{{ access_message }}</p>
+</section>
+<section class="panel">
+    <div class="panel-head">
+        <div>
+            <p class="eyebrow">Availability Window</p>
+            <h2>Access Blocked</h2>
+        </div>
+    </div>
+    <p>{{ access_message }}</p>
+    <a class="button secondary" href="{{ url_for('join_quiz', code=quiz.quiz_code) }}">Back to Join Quiz</a>
+</section>
+{% elif submitted and attempt %}
+<section class="take-result-wrap">
+    <article class="panel take-result-card">
+        <div class="take-result-icon">✓</div>
+        <h1>Quiz Completed!</h1>
+        <p class="subhead">{{ quiz.title }}</p>
+        {% if attempt.status == "auto_submitted" %}
+        <p class="subhead">Time expired, so your quiz was submitted automatically.</p>
+        {% endif %}
+
+        <div class="take-result-score">
+            <strong>{{ attempt.percentage }}%</strong>
+            <span>{{ attempt.score }} out of {{ attempt.total_points }} points</span>
+        </div>
+
+        <div class="take-result-breakdown">
+            {% for answer in attempt.answers %}
+            {% set question = quiz.questions | selectattr('id', 'equalto', answer.question_id) | first %}
+            <div class="take-breakdown-item {% if answer.is_correct %}correct{% else %}wrong{% endif %}">
+                <strong>{{ loop.index }}. {{ question.question_text if question else 'Question' }}</strong>
+                <p>Your answer: <span>{{ answer.selected_answer or 'No answer' }}</span></p>
+                <p>Correct: <span>{{ question.correct_answer if question else 'N/A' }}</span></p>
+            </div>
+            {% endfor %}
+        </div>
+
+        <a class="button primary" href="{{ url_for('student_dashboard') }}">Back to Dashboard</a>
+    </article>
+</section>
+{% else %}
+<section class="take-quiz-shell">
+    <div class="take-quiz-head">
+        <div>
+            <h1>{{ quiz.title }}</h1>
+            <p id="answered-label" class="subhead">0/{{ quiz.questions|length }} answered</p>
+            {% if quiz.monitoring_enabled %}
+            <p id="monitoring-status" class="subhead" style="margin-top:0.3rem;">Camera monitoring: waiting for consent</p>
+            {% endif %}
+        </div>
+        <div class="take-timer-chip">
+            <span>◷</span>
+            <strong id="countdown-timer">
+                {% if remaining_attempt_seconds is none %}
+                No limit
+                {% else %}
+                {{ "%02d:%02d"|format(remaining_attempt_seconds // 60, remaining_attempt_seconds % 60) }}
+                {% endif %}
+            </strong>
+        </div>
+    </div>
+
+    <div class="take-question-nav">
+        {% for question in quiz.questions %}
+        <button class="nav-chip {% if loop.first %}current{% endif %}" type="button" data-nav-chip>{{ loop.index }}</button>
+        {% endfor %}
+    </div>
+
+    {% if submission_error %}
+    <div class="schedule-message blocked" style="margin-bottom:1rem;">
+        <strong>Incomplete Quiz</strong>
+        <p>{{ submission_error }}</p>
+    </div>
+    {% endif %}
+
+    {% if quiz.monitoring_enabled %}
+    <section class="panel" style="margin-bottom:1rem;">
+        <div class="panel-head" style="margin-bottom:0.75rem;">
+            <div>
+                <h2 style="margin:0;">Camera Preview</h2>
+                <p class="subhead" style="margin-top:0.35rem;">Your camera opens automatically for quiz monitoring.</p>
+            </div>
+            <div>
+                <span id="detection-debug-badge" class="status-badge">Model: waiting...</span>
+            </div>
+        </div>
+        <div style="position:relative;overflow:hidden;border-radius:20px;background:#0f172a;min-height:260px;">
+            <video id="student-camera-preview" autoplay muted playsinline style="width:100%;height:100%;max-height:420px;object-fit:cover;background:#0f172a;"></video>
+            <canvas id="student-detection-overlay" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;"></canvas>
+        </div>
+    </section>
+    {% endif %}
+
+    <form id="quiz-submit-form" method="post" class="take-quiz-form">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="quizId" value="{{ quiz.id }}">
+        <input type="hidden" name="attempt_id" value="{{ active_attempt_id }}">
+        {% if quiz.monitoring_enabled %}
+        <input id="consent-field" type="hidden" name="consent_given" value="">
+        {% endif %}
+
+        {% for question in quiz.questions %}
+        <article class="panel take-question-card" data-question-card data-question-number="{{ loop.index }}">
+            <div class="take-question-top">
+                <span class="take-question-badge">Question {{ loop.index }} of {{ quiz.questions|length }}</span>
+                <span class="take-question-points">{{ question.points }} point{% if question.points != 1 %}s{% endif %}</span>
+            </div>
+            <h2>{{ question.question_text }}</h2>
+            <div class="take-options">
+                {% for option in question.options %}
+                <label class="take-option">
+                    <input type="radio" name="question_{{ question.id }}" value="{{ option }}" {% if submitted_answers.get(question.id) == option %}checked{% endif %}>
+                    <span>{{ option }}</span>
+                </label>
+                {% endfor %}
+            </div>
+        </article>
+        {% endfor %}
+
+        <div class="take-submit-row">
+            <button class="button secondary" type="button" disabled>Previous</button>
+            <button id="open-submit-modal" class="button primary take-submit-button" type="button">Submit Quiz</button>
+        </div>
+    </form>
+</section>
+
+{% if quiz.monitoring_enabled %}
+<div id="consent-modal" class="modal-backdrop take-modal">
+    <div class="take-modal-card">
+        <button id="decline-consent-x" class="modal-close take-modal-close" type="button">&times;</button>
+        <div class="take-consent-icon">🛡</div>
+        <h2>Monitoring Consent Required</h2>
+        <p class="subhead">This quiz has activity monitoring enabled. Please review before proceeding.</p>
+
+        <div class="take-consent-box">
+            <strong>Activity Logging</strong>
+            <p>Tab switches, window changes, and copy/paste attempts will be logged.</p>
+        </div>
+        <div class="take-consent-box">
+            <strong>For Review Only</strong>
+            <p>Logs are flagged for instructor review. No automatic cheating judgment is made.</p>
+        </div>
+
+        <div class="take-modal-actions">
+            <button id="decline-consent" class="button secondary" type="button">Decline</button>
+            <button id="accept-consent" class="button primary" type="button">I Consent</button>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<div id="submit-modal" class="modal-backdrop take-modal" hidden>
+    <div class="take-modal-card submit-confirm-card">
+        <h2>Submit Quiz?</h2>
+        <p class="subhead">You have answered <span id="submit-answered-count">0</span> out of {{ quiz.questions|length }} questions.</p>
+        <p id="submit-unanswered-message" class="subhead" hidden></p>
+        <div class="take-modal-actions end">
+            <button id="review-answers" class="button secondary" type="button">Review Answers</button>
+            <button id="confirm-submit" class="button primary" type="button">Submit</button>
+        </div>
+    </div>
+</div>
+
+<script id="quiz-meta" type="application/json">{{ {"totalQuestions": quiz.questions|length, "countdownSecondsStart": remaining_attempt_seconds, "quizId": quiz.id, "quizCode": quiz.quiz_code}|tojson }}</script>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const form = document.getElementById("quiz-submit-form");
+    const submitModal = document.getElementById("submit-modal");
+    const openSubmitModal = document.getElementById("open-submit-modal");
+    const reviewAnswers = document.getElementById("review-answers");
+    const confirmSubmit = document.getElementById("confirm-submit");
+    const answeredLabel = document.getElementById("answered-label");
+    const submitAnsweredCount = document.getElementById("submit-answered-count");
+    const submitUnansweredMessage = document.getElementById("submit-unanswered-message");
+    const timer = document.getElementById("countdown-timer");
+    const quizMeta = JSON.parse(document.getElementById("quiz-meta").textContent);
+    const questionCards = Array.from(document.querySelectorAll("[data-question-card]"));
+    const totalQuestions = quizMeta.totalQuestions;
+    const countdownSecondsStart = Number.isFinite(quizMeta.countdownSecondsStart)
+        ? quizMeta.countdownSecondsStart
+        : null;
+    const countdownStartedAtMs = Date.now();
+    let submissionLocked = false;
+
+    function lockSubmissionUi() {
+        if (openSubmitModal) {
+            openSubmitModal.disabled = true;
+            openSubmitModal.textContent = "Submitting...";
+        }
+        if (confirmSubmit) {
+            confirmSubmit.disabled = true;
+            confirmSubmit.textContent = "Submitting...";
+        }
+        if (submitModal) {
+            submitModal.hidden = true;
+        }
+        document.body.classList.remove("modal-open");
+    }
+
+    function prepareForSubmit() {
+        if (!form || submissionLocked) {
+            return false;
+        }
+        submissionLocked = true;
+        lockSubmissionUi();
+        form.dispatchEvent(new CustomEvent("quiz:before-submit"));
+        return true;
+    }
+
+    function submitQuiz() {
+        const unansweredCards = getUnansweredCards();
+        if (unansweredCards.length) {
+            updateSubmitReadiness(unansweredCards);
+            focusFirstUnanswered(unansweredCards[0]);
+            return;
+        }
+        if (!prepareForSubmit()) {
+            return;
+        }
+        if (typeof form.requestSubmit === "function") {
+            form.requestSubmit();
+            return;
+        }
+        form.submit();
+    }
+
+    function getUnansweredCards() {
+        return questionCards.filter((card) => !card.querySelector(".take-option input:checked"));
+    }
+
+    function focusFirstUnanswered(card) {
+        if (!card) {
+            return;
+        }
+        card.scrollIntoView({ behavior: "smooth", block: "center" });
+        const firstInput = card.querySelector(".take-option input");
+        if (firstInput) {
+            firstInput.focus();
+        }
+    }
+
+    function updateSubmitReadiness(unansweredCards = getUnansweredCards()) {
+        const unansweredNumbers = unansweredCards
+            .map((card) => card.dataset.questionNumber)
+            .filter(Boolean);
+        const hasUnanswered = unansweredNumbers.length > 0;
+
+        if (confirmSubmit) {
+            confirmSubmit.disabled = hasUnanswered;
+        }
+
+        if (!submitUnansweredMessage) {
+            return;
+        }
+
+        if (!hasUnanswered) {
+            submitUnansweredMessage.hidden = true;
+            submitUnansweredMessage.textContent = "";
+            return;
+        }
+
+        const label = unansweredNumbers.length === 1 ? "question" : "questions";
+        submitUnansweredMessage.hidden = false;
+        submitUnansweredMessage.textContent = `Answer ${label} ${unansweredNumbers.join(", ")} before submitting.`;
+    }
+
+    function updateAnsweredCount() {
+        const answered = document.querySelectorAll(".take-option input:checked").length;
+        document.querySelectorAll(".take-options").forEach((group) => {
+            group.querySelectorAll(".take-option").forEach((item) => {
+                item.classList.toggle("selected", Boolean(item.querySelector("input:checked")));
+            });
+        });
+        if (answeredLabel) {
+            answeredLabel.textContent = `${answered}/${totalQuestions} answered`;
+        }
+        if (submitAnsweredCount) {
+            submitAnsweredCount.textContent = answered;
+        }
+        updateSubmitReadiness();
+    }
+
+    document.querySelectorAll(".take-option input").forEach((input) => {
+        input.addEventListener("change", () => {
+            updateAnsweredCount();
+            const option = input.closest(".take-option");
+            const group = input.closest(".take-options");
+            group.querySelectorAll(".take-option").forEach((item) => item.classList.remove("selected"));
+            if (option) {
+                option.classList.add("selected");
+            }
+        });
+    });
+
+    if (openSubmitModal && submitModal) {
+        openSubmitModal.addEventListener("click", () => {
+            updateAnsweredCount();
+            updateSubmitReadiness();
+            submitModal.hidden = false;
+            document.body.classList.add("modal-open");
+        });
+    }
+
+    if (reviewAnswers && submitModal) {
+        reviewAnswers.addEventListener("click", () => {
+            submitModal.hidden = true;
+            document.body.classList.remove("modal-open");
+        });
+    }
+
+    if (confirmSubmit && form) {
+        confirmSubmit.addEventListener("click", () => {
+            submitQuiz();
+        });
+    }
+
+    if (form) {
+        form.addEventListener("submit", (event) => {
+            const unansweredCards = getUnansweredCards();
+            if (unansweredCards.length) {
+                event.preventDefault();
+                updateAnsweredCount();
+                if (submitModal) {
+                    submitModal.hidden = false;
+                    document.body.classList.add("modal-open");
+                }
+                focusFirstUnanswered(unansweredCards[0]);
+                return;
+            }
+            if (!submissionLocked) {
+                prepareForSubmit();
+            }
+        });
+    }
+
+    if (timer && countdownSecondsStart !== null) {
+        const tick = () => {
+            const elapsedSeconds = Math.max(0, Math.floor((Date.now() - countdownStartedAtMs) / 1000));
+            const countdownSeconds = Math.max(0, countdownSecondsStart - elapsedSeconds);
+            const minutes = String(Math.floor(countdownSeconds / 60)).padStart(2, "0");
+            const seconds = String(countdownSeconds % 60).padStart(2, "0");
+            timer.textContent = `${minutes}:${seconds}`;
+            timer.classList.toggle("warning", countdownSeconds <= 300 && countdownSeconds > 120);
+            timer.classList.toggle("danger", countdownSeconds <= 120);
+            if (countdownSeconds <= 0) {
+                if (prepareForSubmit()) {
+                    form.submit();
+                }
+                return;
+            }
+            window.setTimeout(tick, 1000);
+        };
+        tick();
+    }
+
+    const consentModal = document.getElementById("consent-modal");
+    const acceptConsent = document.getElementById("accept-consent");
+    const declineConsent = document.getElementById("decline-consent");
+    const declineConsentX = document.getElementById("decline-consent-x");
+    const consentField = document.getElementById("consent-field");
+
+    function leaveQuiz() {
+        window.location.href = `/JoinQuiz?code=${encodeURIComponent(quizMeta.quizCode)}`;
+    }
+
+    if (consentModal) {
+        document.body.classList.add("modal-open");
+    }
+
+    if (acceptConsent && consentModal && consentField) {
+        acceptConsent.addEventListener("click", () => {
+            consentField.value = "on";
+            consentModal.hidden = true;
+            document.body.classList.remove("modal-open");
+        });
+    }
+
+    if (declineConsent) {
+        declineConsent.addEventListener("click", leaveQuiz);
+    }
+
+    if (declineConsentX) {
+        declineConsentX.addEventListener("click", leaveQuiz);
+    }
+
+    updateAnsweredCount();
+});
+</script>
+
+{% if quiz.monitoring_enabled and realtime_enabled %}
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js" crossorigin="anonymous"></script>
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const quizMeta = JSON.parse(document.getElementById("quiz-meta").textContent);
+    const quizId = quizMeta.quizId;
+    const attemptId = document.querySelector('input[name="attempt_id"]')?.value || "";
+    const monitoringStatus = document.getElementById("monitoring-status");
+    const detectionDebugBadge = document.getElementById("detection-debug-badge");
+    const submitForm = document.getElementById("quiz-submit-form");
+    const previewVideo = document.getElementById("student-camera-preview");
+    const overlayCanvas = document.getElementById("student-detection-overlay");
+    const overlayCtx = overlayCanvas ? overlayCanvas.getContext("2d") : null;
+    const consentModal = document.getElementById("consent-modal");
+    const acceptConsent = document.getElementById("accept-consent");
+    const declineConsent = document.getElementById("decline-consent");
+    const declineConsentX = document.getElementById("decline-consent-x");
+
+    const peerConnections = new Map();
+    let socket = null;
+    let localStream = null;
+    let detectionTimer = null;
+    let detectionInFlight = false;
+    let cameraActive = false;
+    let monitorSignalsActive = true;
+    const pendingMonitorReports = [];
+    const pendingWebrtcOffers = [];
+    const monitorEventCooldowns = new Map();
+    const DETECTION_INTERVAL_MS = 900;
+    const DETECTION_MAX_FRAME_WIDTH = 960;
+    const captureCanvas = document.createElement("canvas");
+    const captureContext = captureCanvas.getContext("2d");
+    const localPreview = document.createElement("video");
+    localPreview.autoplay = true;
+    localPreview.muted = true;
+    localPreview.playsInline = true;
+
+    function setStatus(message) {
+        if (monitoringStatus) {
+            monitoringStatus.textContent = `Camera monitoring: ${message}`;
+        }
+    }
+
+    function setDebugBadge(text) {
+        if (detectionDebugBadge) {
+            detectionDebugBadge.textContent = text;
+        }
+    }
+
+    function reportMonitorIssue(message, level = "medium", code = "camera_status", cooldownMs = 0) {
+        if (!message || !monitorSignalsActive) return;
+        if (cooldownMs > 0) {
+            const cacheKey = `${code}:${message}`;
+            const now = Date.now();
+            const previous = monitorEventCooldowns.get(cacheKey) || 0;
+            if ((now - previous) < cooldownMs) {
+                return;
+            }
+            monitorEventCooldowns.set(cacheKey, now);
+        }
+        const payload = { quizId, attemptId, message, level, code };
+        if (socket && socket.connected) {
+            socket.emit("monitor_status_report", payload);
+            return;
+        }
+        pendingMonitorReports.push(payload);
+    }
+
+    function setupIntegritySignals() {
+        const reportFocusSignal = (message, level, code, cooldownMs) => {
+            reportMonitorIssue(message, level, code, cooldownMs);
+        };
+
+        document.addEventListener("visibilitychange", () => {
+            if (!monitorSignalsActive || !document.hidden) {
+                return;
+            }
+            setStatus("quiz tab hidden");
+            reportFocusSignal(
+                "Student switched away from the quiz tab or minimized the quiz window during the exam.",
+                "high",
+                "tab_switch",
+                5000,
+            );
+        });
+
+        window.addEventListener("blur", () => {
+            if (!monitorSignalsActive || document.hidden) {
+                return;
+            }
+            setStatus("quiz window lost focus");
+            reportFocusSignal(
+                "Quiz window lost focus, which may indicate app switching or opening another resource.",
+                "medium",
+                "window_blur",
+                5000,
+            );
+        });
+
+        document.addEventListener("keydown", (event) => {
+            if (!monitorSignalsActive) {
+                return;
+            }
+            const pressedAltTab = event.altKey && (event.key === "Tab" || event.code === "Tab");
+            if (!pressedAltTab) {
+                return;
+            }
+            setStatus("alt+tab attempt detected");
+            reportFocusSignal(
+                "Student pressed Alt+Tab while taking the quiz, which may indicate an attempt to search for answers outside the exam.",
+                "high",
+                "alt_tab_attempt",
+                3500,
+            );
+        });
+    }
+
+    function clearDetections() {
+        if (!overlayCanvas || !overlayCtx) return;
+        overlayCtx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+    }
+
+    function resizeOverlay() {
+        if (!overlayCanvas) return;
+        const displayW = Math.max(1, Math.round(overlayCanvas.clientWidth));
+        const displayH = Math.max(1, Math.round(overlayCanvas.clientHeight));
+        if (overlayCanvas.width !== displayW || overlayCanvas.height !== displayH) {
+            overlayCanvas.width = displayW;
+            overlayCanvas.height = displayH;
+        }
+    }
+
+    function drawDetections(detections, sourceWidth, sourceHeight) {
+        if (!overlayCanvas || !overlayCtx) return;
+        resizeOverlay();
+        clearDetections();
+
+        if (!detections || !detections.length || !sourceWidth || !sourceHeight) {
+            return;
+        }
+
+        const displayW = overlayCanvas.width;
+        const displayH = overlayCanvas.height;
+
+        const scale = Math.max(displayW / sourceWidth, displayH / sourceHeight);
+        const renderedW = sourceWidth * scale;
+        const renderedH = sourceHeight * scale;
+        const offsetX = (displayW - renderedW) / 2;
+        const offsetY = (displayH - renderedH) / 2;
+
+        detections.forEach((det) => {
+            const bbox = det.bbox || [];
+            if (bbox.length !== 4) return;
+
+            const x1 = bbox[0] * scale + offsetX;
+            const y1 = bbox[1] * scale + offsetY;
+            const x2 = bbox[2] * scale + offsetX;
+            const y2 = bbox[3] * scale + offsetY;
+            const w = x2 - x1;
+            const h = y2 - y1;
+
+            const isNormal = String(det.behavior || det.type || "").toLowerCase() === "normal";
+            const lineColor = isNormal ? "#22c55e" : "#ef4444";
+            const fillColor = isNormal ? "rgba(34, 197, 94, 0.16)" : "rgba(239, 68, 68, 0.16)";
+
+            overlayCtx.fillStyle = fillColor;
+            overlayCtx.fillRect(x1, y1, w, h);
+
+            overlayCtx.strokeStyle = lineColor;
+            overlayCtx.lineWidth = 2;
+            overlayCtx.strokeRect(x1, y1, w, h);
+
+            const label = `${det.raw_label || det.label || det.type || "face"} ${Math.round(Number(det.confidence || 0) * 100)}%`;
+            overlayCtx.font = "bold 13px Manrope, sans-serif";
+            const textW = overlayCtx.measureText(label).width;
+            const textX = Math.max(0, x1);
+            const textY = Math.max(18, y1 - 6);
+
+            overlayCtx.fillStyle = lineColor;
+            overlayCtx.fillRect(textX - 1, textY - 14, textW + 10, 18);
+            overlayCtx.fillStyle = "#ffffff";
+            overlayCtx.fillText(label, textX + 4, textY);
+        });
+    }
+
+    function ensureSocket() {
+        if (socket || !window.io) return;
+        socket = io();
+
+        socket.on("connect", () => {
+            socket.emit("join_monitor_room", { quizId, role: "user", attemptId, cameraOn: cameraActive });
+            if (cameraActive) {
+                socket.emit("set_camera_status", { quizId, cameraOn: true });
+            }
+            while (pendingMonitorReports.length) {
+                socket.emit("monitor_status_report", pendingMonitorReports.shift());
+            }
+        });
+
+        socket.on("monitor_error", (payload) => {
+            const message = (payload || {}).message || "realtime unavailable";
+            setStatus(message);
+            reportMonitorIssue(message, "medium", "realtime_error");
+        });
+
+        const handleWebrtcOffer = async (payload) => {
+            if (!payload || !payload.senderSid || !payload.description) {
+                return;
+            }
+            if (!cameraActive || !localStream) {
+                pendingWebrtcOffers.push(payload);
+                return;
+            }
+            const viewerSid = payload.senderSid;
+            let pc = peerConnections.get(viewerSid);
+            if (!pc) {
+                pc = new RTCPeerConnection({
+                    iceServers: [{ urls: ["stun:stun.l.google.com:19302"] }],
+                });
+                localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
+                pc.onicecandidate = (event) => {
+                    if (!event.candidate || !socket) return;
+                    socket.emit("webrtc_ice_candidate", {
+                        quizId,
+                        targetSid: viewerSid,
+                        candidate: event.candidate,
+                    });
+                };
+                pc.onconnectionstatechange = () => {
+                    if (["failed", "closed", "disconnected"].includes(pc.connectionState)) {
+                        if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
+                            reportMonitorIssue("Camera stream disconnected from the admin monitor.", "medium", "webrtc_stream_disconnected");
+                        }
+                        try {
+                            pc.close();
+                        } catch (_) {
+                            // Ignore close race conditions.
+                        }
+                        peerConnections.delete(viewerSid);
+                    }
+                };
+                peerConnections.set(viewerSid, pc);
+            }
+
+            try {
+                await pc.setRemoteDescription(new RTCSessionDescription(payload.description));
+                const answer = await pc.createAnswer();
+                await pc.setLocalDescription(answer);
+                socket.emit("webrtc_answer", {
+                    quizId,
+                    targetSid: viewerSid,
+                    description: pc.localDescription,
+                });
+            } catch (_) {
+                setStatus("connection error");
+                reportMonitorIssue("Unable to connect camera stream to the admin monitor.", "high", "webrtc_connection_error");
+            }
+        };
+
+        socket.on("webrtc_offer", handleWebrtcOffer);
+
+        socket.on("webrtc_ice_candidate", async (payload) => {
+            const senderSid = payload && payload.senderSid;
+            const pc = senderSid ? peerConnections.get(senderSid) : null;
+            if (!pc || !payload.candidate) return;
+            try {
+                await pc.addIceCandidate(new RTCIceCandidate(payload.candidate));
+            } catch (_) {
+                // Ignore transient ICE errors during negotiation.
+            }
+        });
+
+        socket.on("participant_left", (payload) => {
+            const sid = payload && payload.sid;
+            const pc = sid ? peerConnections.get(sid) : null;
+            if (!pc) return;
+            try {
+                pc.close();
+            } catch (_) {
+                // Ignore close race conditions.
+            }
+            peerConnections.delete(sid);
+        });
+    }
+
+    async function sendDetectionFrame() {
+        if (detectionInFlight) {
+            return;
+        }
+
+        const captureVideo = previewVideo || localPreview;
+        if (!cameraActive || !localStream || !captureContext || !captureVideo || captureVideo.readyState < 2) {
+            return;
+        }
+
+        const width = captureVideo.videoWidth;
+        const height = captureVideo.videoHeight;
+        if (!width || !height) {
+            return;
+        }
+
+        detectionInFlight = true;
+
+        const scale = Math.min(1, DETECTION_MAX_FRAME_WIDTH / width);
+        const sendWidth = Math.max(1, Math.round(width * scale));
+        const sendHeight = Math.max(1, Math.round(height * scale));
+
+        captureCanvas.width = sendWidth;
+        captureCanvas.height = sendHeight;
+        captureContext.drawImage(captureVideo, 0, 0, sendWidth, sendHeight);
+
+        try {
+            const response = await fetch("{{ url_for('detect_face') }}", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": window.semcdsCsrfToken || "",
+                },
+                body: JSON.stringify({
+                    image: captureCanvas.toDataURL("image/jpeg", 0.82),
+                    quizId,
+                    attemptId,
+                }),
+            });
+            if (!response.ok) {
+                setStatus("detection unavailable");
+                setDebugBadge("Model: detection unavailable");
+                reportMonitorIssue("Face detection service is unavailable for this student camera.", "medium", "detection_unavailable");
+                return;
+            }
+            const payload = await response.json();
+            const detail = payload && payload.detection;
+            const detections = (payload && payload.detections) || [];
+            const normalizedState = String((detail && detail.state) || "").toLowerCase();
+            if (detail && (detail.model_label || detail.behavior_label)) {
+                const conf = Math.round(Number(detail.model_confidence || 0) * 100);
+                const label = String(detail.behavior_label || detail.model_label || normalizedState || "unknown");
+                setDebugBadge(`Model: ${label} (${conf}%)`);
+            } else if (detections.length > 0) {
+                const top = [...detections].sort((a, b) => Number(b.confidence || 0) - Number(a.confidence || 0))[0];
+                const label = String(top.behavior || top.type || top.raw_label || top.label || normalizedState || "unknown");
+                const conf = Math.round(Number(top.confidence || 0) * 100);
+                setDebugBadge(`Model: ${label} (${conf}%)`);
+            } else {
+                setDebugBadge("Model: no face");
+            }
+            drawDetections(detections, sendWidth, sendHeight);
+            if (!detail) {
+                setStatus("live");
+                return;
+            }
+            if (normalizedState === "normal") {
+                setStatus("live (normal)");
+            } else if (normalizedState === "cheat") {
+                setStatus("live (cheat)");
+            } else {
+                setStatus(`live (${detail.message || "normal"})`);
+            }
+        } catch (_) {
+            setStatus("detection request failed");
+            setDebugBadge("Model: detection failed");
+            clearDetections();
+            reportMonitorIssue("Student camera detection request failed.", "medium", "detection_request_failed");
+        } finally {
+            detectionInFlight = false;
+        }
+    }
+
+    async function startCameraMonitoring() {
+        if (cameraActive) return;
+        ensureSocket();
+
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            setStatus("camera API unavailable");
+            reportMonitorIssue("This device does not support the required camera API.", "high", "camera_api_unavailable");
+            return;
+        }
+
+        try {
+            localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+            const captureVideo = previewVideo || localPreview;
+            
+            if (previewVideo) {
+                previewVideo.srcObject = localStream;
+                await previewVideo.play();
+            } else {
+                localPreview.srcObject = localStream;
+                await localPreview.play();
+            }
+            
+            cameraActive = true;
+            setStatus("live");
+
+            if (pendingWebrtcOffers.length) {
+                const queuedOffers = pendingWebrtcOffers.splice(0, pendingWebrtcOffers.length);
+                queuedOffers.forEach((offer) => {
+                    handleWebrtcOffer(offer);
+                });
+            }
+            
+            if (socket && socket.connected) {
+                socket.emit("set_camera_status", { quizId, cameraOn: true });
+            }
+            
+            detectionTimer = window.setInterval(sendDetectionFrame, DETECTION_INTERVAL_MS);
+            
+            // Wait for video to have dimensions before sending first frame
+            const waitForVideoMetadata = () => {
+                if (captureVideo.videoWidth > 0 && captureVideo.videoHeight > 0) {
+                    sendDetectionFrame();
+                } else {
+                    window.setTimeout(waitForVideoMetadata, 50);
+                }
+            };
+            waitForVideoMetadata();
+        } catch (_) {
+            setStatus("camera permission denied");
+            reportMonitorIssue("Camera permission was denied or the camera could not be started.", "high", "camera_permission_denied");
+        }
+    }
+
+    function stopCameraMonitoring(disconnectSocket = false) {
+        if (disconnectSocket) {
+            monitorSignalsActive = false;
+        }
+        cameraActive = false;
+        pendingWebrtcOffers.length = 0;
+        if (detectionTimer) {
+            window.clearInterval(detectionTimer);
+            detectionTimer = null;
+        }
+        if (localStream) {
+            localStream.getTracks().forEach((track) => track.stop());
+            localStream = null;
+        }
+        if (previewVideo) {
+            previewVideo.srcObject = null;
+        }
+        localPreview.srcObject = null;
+        if (socket && socket.connected) {
+            socket.emit("set_camera_status", { quizId, cameraOn: false });
+            if (disconnectSocket) {
+                socket.disconnect();
+            }
+        }
+        peerConnections.forEach((pc) => {
+            try {
+                pc.close();
+            } catch (_) {
+                // Ignore close race conditions.
+            }
+        });
+        peerConnections.clear();
+        setStatus("off");
+        setDebugBadge("Model: off");
+        clearDetections();
+        detectionInFlight = false;
+    }
+
+    setupIntegritySignals();
+    ensureSocket();
+
+    if (!consentModal) {
+        startCameraMonitoring();
+    }
+
+    if (acceptConsent) {
+        acceptConsent.addEventListener("click", startCameraMonitoring);
+    }
+    if (declineConsent) {
+        declineConsent.addEventListener("click", () => stopCameraMonitoring(true));
+    }
+    if (declineConsentX) {
+        declineConsentX.addEventListener("click", () => stopCameraMonitoring(true));
+    }
+
+    if (submitForm) {
+        submitForm.addEventListener("quiz:before-submit", () => {
+            stopCameraMonitoring(true);
+        });
+    }
+
+    window.addEventListener("beforeunload", () => {
+        stopCameraMonitoring(true);
+    });
+
+    window.addEventListener("resize", resizeOverlay);
+});
+</script>
+{% elif quiz.monitoring_enabled and not realtime_enabled %}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const monitoringStatus = document.getElementById("monitoring-status");
+    if (!monitoringStatus) return;
+    monitoringStatus.textContent = "Camera monitoring: unavailable (install Flask-SocketIO)";
+});
+</script>
+{% endif %}
+{% endif %}
+{% endblock %}

@@ -1,0 +1,175 @@
+{% extends "base.html" %}
+{% block title %}SEMCDS | Login{% endblock %}
+{% block public_content %}
+<div class="min-h-screen min-h-[100dvh] bg-slate-200 flex items-start justify-center p-4 sm:p-6 lg:items-center lg:p-8">
+    <div class="w-full max-w-6xl rounded-[1.4rem] overflow-hidden bg-white shadow-[0_24px_72px_rgba(15,23,42,0.18)] grid grid-cols-1 lg:grid-cols-[0.9fr_1.1fr] lg:min-h-[640px]">
+        <aside
+            class="relative flex min-h-[220px] sm:min-h-[280px] lg:min-h-full items-center justify-center overflow-hidden text-white"
+        >
+            <img
+                src="{{ url_for('static', filename='img/loginbg.png', v='20260424-1') }}"
+                alt="Batangas State University campus"
+                class="absolute inset-0 z-0 h-full w-full object-cover object-[22%_center]"
+            >
+            <div class="absolute inset-0 z-0 bg-black/10"></div>
+            <div class="relative z-10 mx-6 sm:mx-8 rounded-[2rem] bg-black/28 px-6 py-8 text-center shadow-2xl backdrop-blur-[2px]">
+                <div class="mx-auto mb-6 sm:mb-8 h-28 w-28 sm:h-40 sm:w-40 rounded-3xl bg-white/92 border border-white/70 shadow-xl flex items-center justify-center">
+                    <svg class="h-20 w-20 sm:h-32 sm:w-32" viewBox="0 0 100 140" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <rect width="100" height="140" rx="18" fill="white"/>
+                        <path d="M35 25 L40 10 L60 10 L65 25 Q70 30 70 40 L30 40 Q30 30 35 25" fill="#DC143C" stroke="#8a1538" stroke-width="1.5"/>
+                        <path d="M42 18 L42 35" stroke="#8a1538" stroke-width="0.8"/>
+                        <path d="M50 15 L50 38" stroke="#8a1538" stroke-width="0.8"/>
+                        <path d="M58 18 L58 35" stroke="#8a1538" stroke-width="0.8"/>
+                        <ellipse cx="50" cy="50" rx="18" ry="22" fill="#DC143C" stroke="#8a1538" stroke-width="1.5"/>
+                        <circle cx="42" cy="45" r="2.5" fill="#8a1538"/>
+                        <circle cx="58" cy="45" r="2.5" fill="#8a1538"/>
+                        <path d="M50 45 L50 57" stroke="#8a1538" stroke-width="1.5" stroke-linecap="round"/>
+                        <path d="M42 60 Q50 65 58 60" stroke="#8a1538" stroke-width="1.5" stroke-linecap="round" fill="none"/>
+                        <g transform="translate(20, 35)">
+                            <path d="M0 5 L2 -25 L4 5 Z" fill="#DC143C" stroke="#8a1538" stroke-width="1"/>
+                            <rect x="-3" y="4" width="10" height="3" fill="#DAA520" stroke="#8a1538" stroke-width="0.8"/>
+                            <rect x="0.5" y="7" width="3" height="15" fill="#654321" stroke="#8a1538" stroke-width="0.8" rx="1"/>
+                        </g>
+                        <path d="M25 65 L25 95 Q25 110 50 115 Q75 110 75 95 L75 65 Z" fill="white" stroke="#DC143C" stroke-width="2"/>
+                        <path d="M28 68 L28 93 Q28 105 50 110 Q72 105 72 93 L72 68 Z" fill="#F0F0F0" stroke="#DC143C" stroke-width="1"/>
+                        <text x="50" y="85" font-size="8" font-weight="bold" fill="#DC143C" text-anchor="middle" font-family="Arial">RED</text>
+                        <text x="50" y="100" font-size="6" font-weight="bold" fill="#DC143C" text-anchor="middle" font-family="Arial">SPARTANS</text>
+                    </svg>
+                </div>
+                <h1 class="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-wider text-white leading-tight [text-shadow:0_4px_18px_rgba(0,0,0,0.45)]">Smart Exam Management and Cheating Detection System</h1>
+            </div>
+        </aside>
+
+        <section class="bg-[#f8f9fb] p-5 sm:p-8 lg:p-14 flex items-center">
+            <div class="w-full max-w-xl mx-auto">
+                <div class="mb-6 sm:mb-8 text-center lg:text-left">
+                    <h2 class="text-3xl sm:text-4xl lg:text-5xl font-bold text-rose-700 tracking-wide">LOGIN</h2>
+                    <p class="mt-2 text-gray-500">Sign in to continue</p>
+                </div>
+
+                <div class="mb-5 flex gap-2 rounded-xl bg-white p-1 border border-gray-200 w-full">
+                    <a href="{{ url_for('login', role='admin') }}" class="flex-1 rounded-lg px-4 py-2.5 text-center text-sm font-semibold transition {% if selected_role == 'admin' %}bg-rose-50 text-rose-800 border border-rose-100{% else %}text-gray-600 hover:text-gray-900{% endif %}">
+                        Instructor
+                    </a>
+                    <a href="{{ url_for('login', role='user') }}" class="flex-1 rounded-lg px-4 py-2.5 text-center text-sm font-semibold transition {% if selected_role == 'user' %}bg-rose-50 text-rose-800 border border-rose-100{% else %}text-gray-600 hover:text-gray-900{% endif %}">
+                        Student
+                    </a>
+                </div>
+
+                {% if error %}
+                <div class="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3" data-swal-message data-swal-icon="error" data-swal-title="Login Failed">
+                    <p class="text-sm font-medium text-red-700">{{ error }}</p>
+                </div>
+                {% endif %}
+                {% if forgot_message %}
+                <div class="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3" data-swal-message data-swal-icon="success" data-swal-title="Success">
+                    <p class="text-sm font-medium text-amber-800">{{ forgot_message }}</p>
+                </div>
+                {% endif %}
+
+                <form method="post" action="{{ url_for('login') }}" class="space-y-6">
+                    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="role" value="{{ selected_role }}">
+
+                    <div>
+                        <label class="sr-only" for="email-field">Email</label>
+                        <div class="border-b border-gray-300 focus-within:border-rose-700 transition">
+                            <input id="email-field" type="email" name="email" placeholder="Email" autocomplete="email" required class="w-full bg-transparent px-2 py-3 text-base sm:text-lg text-gray-700 placeholder:text-gray-400 outline-none">
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="sr-only" for="login-password">Password</label>
+                        <div class="relative border-b border-gray-300 focus-within:border-rose-700 transition">
+                            <input id="login-password" type="password" name="password" placeholder="Password" autocomplete="current-password" required class="w-full bg-transparent px-2 py-3 pr-12 text-base sm:text-lg text-gray-700 placeholder:text-gray-400 outline-none">
+                            <button
+                                id="toggle-password"
+                                type="button"
+                                class="absolute right-0.5 top-1/2 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-gray-500 transition hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 focus-visible:ring-offset-2"
+                                aria-label="Show password"
+                                aria-controls="login-password"
+                                aria-pressed="false"
+                                title="Show password"
+                            >
+                                <svg data-password-icon-hide class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"></path>
+                                    <circle cx="12" cy="12" r="3"></circle>
+                                </svg>
+                                <svg data-password-icon-show class="hidden h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M3 3l18 18"></path>
+                                    <path d="M10.6 10.7a3 3 0 0 0 4.2 4.2"></path>
+                                    <path d="M9.9 4.2A10.7 10.7 0 0 1 12 4c6 0 9.5 8 9.5 8a15.5 15.5 0 0 1-3.2 4.2"></path>
+                                    <path d="M6.2 6.3A15.7 15.7 0 0 0 2.5 12s3.5 8 9.5 8a10.6 10.6 0 0 0 5-.9"></path>
+                                </svg>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 text-sm">
+                        <a href="{{ url_for('forgot_password') }}" class="inline-flex items-center gap-2 font-semibold text-rose-600 hover:text-rose-700 transition">
+                            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <circle cx="12" cy="12" r="9"></circle>
+                                <path d="M9.1 9a3 3 0 1 1 5.8 1c-.35 1.06-1.23 1.46-1.96 1.96-.66.45-.94.82-.94 1.54"></path>
+                                <circle cx="12" cy="17" r="1"></circle>
+                            </svg>
+                            <span>Forgot Password?</span>
+                        </a>
+                        <label class="inline-flex items-center gap-2 text-gray-800 font-medium">
+                            <input type="checkbox" name="remember_me" class="h-4 w-4 rounded border-gray-400 bg-white accent-rose-700">
+                            <span>Remember me</span>
+                        </label>
+                    </div>
+
+                    <div class="pt-2 flex justify-stretch">
+                        <button type="submit" class="w-full rounded-full bg-rose-500 px-7 py-3 text-white text-base sm:text-lg font-semibold transition hover:bg-rose-600 shadow-lg shadow-rose-500/20">
+                            LOGIN
+                        </button>
+                    </div>
+                </form>
+
+                <div class="mt-8 pt-6 border-t border-gray-300">
+                    <p class="text-center text-sm text-gray-500 mb-4">Or continue with</p>
+                    <a href="{{ url_for('google_login', role=selected_role) }}" class="w-full flex items-center justify-center gap-3 rounded-full bg-white border-2 border-gray-300 px-7 py-3 text-gray-700 text-base sm:text-lg font-semibold transition hover:bg-gray-50 hover:border-gray-400 shadow-md">
+                        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"></path>
+                            <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"></path>
+                            <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"></path>
+                            <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"></path>
+                            <path d="M1 1h22v22H1z" fill="none"></path>
+                        </svg>
+                        Sign in with Google
+                    </a>
+                </div>
+            </div>
+        </section>
+    </div>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const passwordInput = document.getElementById("login-password");
+    const toggleButton = document.getElementById("toggle-password");
+    const showIcon = toggleButton?.querySelector("[data-password-icon-show]");
+    const hideIcon = toggleButton?.querySelector("[data-password-icon-hide]");
+
+    if (!passwordInput || !toggleButton) return;
+
+    const syncPasswordToggle = () => {
+        const isVisible = passwordInput.type === "text";
+        const buttonLabel = isVisible ? "Hide password" : "Show password";
+        toggleButton.setAttribute("aria-label", buttonLabel);
+        toggleButton.setAttribute("aria-pressed", isVisible ? "true" : "false");
+        toggleButton.setAttribute("title", buttonLabel);
+        showIcon?.classList.toggle("hidden", isVisible);
+        hideIcon?.classList.toggle("hidden", !isVisible);
+    };
+
+    toggleButton.addEventListener("click", () => {
+        passwordInput.type = passwordInput.type === "password" ? "text" : "password";
+        syncPasswordToggle();
+    });
+
+    syncPasswordToggle();
+});
+</script>
+{% endblock %}

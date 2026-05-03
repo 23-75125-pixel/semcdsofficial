@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <title>{% block title %}SEMCDS{% endblock %}</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#8a1538',
+                        'primary-dark': '#6d102c',
+                        'primary-light': '#f6e8ed',
+                        gold: '#c9a227',
+                        'gold-light': '#f7efcf',
+                        secondary: '#0f172a',
+                        accent: '#10b981',
+                        'accent-light': '#d1fae5',
+                    },
+                    fontFamily: {
+                        'sans': ['Manrope', 'system-ui', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Manrope', system-ui, sans-serif; }
+        .scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
+        .scrollbar-hide::-webkit-scrollbar { display: none; }
+    </style>
+    <script>
+        window.semcdsCsrfToken = "{{ csrf_token() }}";
+    </script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/tailwind-overrides.css') }}">
+    <script defer src="{{ url_for('static', filename='js/sweetalert-helpers.js') }}"></script>
+    {% block head %}{% endblock %}
+</head>
+<body class="bg-gray-50 text-gray-900 min-h-screen {% if current_role %}app-layout{% endif %}">
+    {% if current_role %}
+    <div class="app-shell relative flex min-h-screen lg:h-screen lg:overflow-hidden bg-gradient-to-br from-slate-50 via-white to-rose-50/40">
+        <div id="mobile-sidebar-overlay" class="fixed inset-0 z-40 bg-slate-900/55 hidden lg:hidden" aria-hidden="true"></div>
+
+        <aside id="app-sidebar" class="app-sidebar w-72 shrink-0 bg-white/95 backdrop-blur border-r border-gray-200 flex flex-col overflow-hidden fixed inset-y-0 left-0 z-50 transform -translate-x-full transition-transform duration-200 ease-out lg:translate-x-0 lg:z-20">
+            <a href="{{ url_for('home') }}" class="flex items-center gap-3.5 px-5 py-5 border-b border-gray-200 hover:bg-gray-50 transition">
+                <span class="w-14 h-14 flex items-center justify-center bg-white rounded-xl ring-4 ring-gold-light shadow-sm">
+                    <svg class="h-11 w-11" viewBox="0 0 100 140" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                        <path d="M35 25 L40 10 L60 10 L65 25 Q70 30 70 40 L30 40 Q30 30 35 25" fill="#DC143C" stroke="#8a1538" stroke-width="1.5"/>
+                        <path d="M42 18 L42 35" stroke="#8a1538" stroke-width="0.8"/>
+                        <path d="M50 15 L50 38" stroke="#8a1538" stroke-width="0.8"/>
+                        <path d="M58 18 L58 35" stroke="#8a1538" stroke-width="0.8"/>
+                        <ellipse cx="50" cy="50" rx="18" ry="22" fill="#DC143C" stroke="#8a1538" stroke-width="1.5"/>
+                        <circle cx="42" cy="45" r="2.5" fill="#8a1538"/>
+                        <circle cx="58" cy="45" r="2.5" fill="#8a1538"/>
+                        <path d="M50 45 L50 57" stroke="#8a1538" stroke-width="1.5" stroke-linecap="round"/>
+                        <path d="M42 60 Q50 65 58 60" stroke="#8a1538" stroke-width="1.5" stroke-linecap="round" fill="none"/>
+                        <g transform="translate(20, 35)">
+                            <path d="M0 5 L2 -25 L4 5 Z" fill="#DC143C" stroke="#8a1538" stroke-width="1"/>
+                            <rect x="-3" y="4" width="10" height="3" fill="#DAA520" stroke="#8a1538" stroke-width="0.8"/>
+                            <rect x="0.5" y="7" width="3" height="15" fill="#654321" stroke="#8a1538" stroke-width="0.8" rx="1"/>
+                        </g>
+                        <path d="M25 65 L25 95 Q25 110 50 115 Q75 110 75 95 L75 65 Z" fill="white" stroke="#DC143C" stroke-width="2"/>
+                        <path d="M28 68 L28 93 Q28 105 50 110 Q72 105 72 93 L72 68 Z" fill="#F0F0F0" stroke="#DC143C" stroke-width="1"/>
+                        <text x="50" y="85" font-size="8" font-weight="bold" fill="#DC143C" text-anchor="middle" font-family="Arial">RED</text>
+                        <text x="50" y="100" font-size="6" font-weight="bold" fill="#DC143C" text-anchor="middle" font-family="Arial">SPARTANS</text>
+                    </svg>
+                </span>
+                <div class="min-w-0">
+                    <strong class="block text-sm font-extrabold text-gray-900 tracking-wide">SEMCDS</strong>
+                    <span class="block text-[11px] leading-4 uppercase tracking-[0.08em] text-gray-500">University Examination Portal</span>
+                </div>
+            </a>
+
+            <p class="px-5 pt-5 pb-2 text-[11px] uppercase tracking-[0.12em] font-semibold text-gray-500">
+                {{ 'Instructor' if current_role == 'admin' else 'Student' }}
+            </p>
+
+            <nav class="flex-1 min-h-0 overflow-y-auto scrollbar-hide px-3.5 pb-4 space-y-1.5">
+                {% if current_role == 'admin' %}
+                <a href="{{ url_for('dashboard') }}" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl border {% if current_endpoint == 'dashboard' %}bg-rose-800 text-white font-semibold border-rose-800 hover:bg-rose-100 hover:text-rose-800 hover:border-rose-200{% else %}text-gray-700 border-transparent hover:bg-rose-800 hover:text-white hover:border-rose-800{% endif %} transition">
+                    <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center" aria-hidden="true">
+                        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="3" y="3" width="8" height="8" rx="2"></rect>
+                            <rect x="13" y="3" width="8" height="5" rx="2"></rect>
+                            <rect x="13" y="10" width="8" height="11" rx="2"></rect>
+                            <rect x="3" y="13" width="8" height="8" rx="2"></rect>
+                        </svg>
+                    </span><span class="text-[15px] leading-none">Dashboard</span>
+                </a>
+                <a href="{{ url_for('quiz_manager') }}" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl border {% if current_endpoint == 'quiz_manager' %}bg-rose-800 text-white font-semibold border-rose-800 hover:bg-rose-100 hover:text-rose-800 hover:border-rose-200{% else %}text-gray-700 border-transparent hover:bg-rose-800 hover:text-white hover:border-rose-800{% endif %} transition">
+                    <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center" aria-hidden="true">
+                        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M9 5h10"></path>
+                            <path d="M9 9h10"></path>
+                            <path d="M9 13h10"></path>
+                            <path d="M9 17h10"></path>
+                            <path d="M5 5h.01"></path>
+                            <path d="M5 9h.01"></path>
+                            <path d="M5 13h.01"></path>
+                            <path d="M5 17h.01"></path>
+                        </svg>
+                    </span><span class="text-[15px] leading-none">My Quizzes</span>
+                </a>
+                <a href="{{ url_for('create_quiz') }}" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl border {% if current_endpoint == 'create_quiz' %}bg-rose-800 text-white font-semibold border-rose-800 hover:bg-rose-100 hover:text-rose-800 hover:border-rose-200{% else %}text-gray-700 border-transparent hover:bg-rose-800 hover:text-white hover:border-rose-800{% endif %} transition">
+                    <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center" aria-hidden="true">
+                        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M12 5v14"></path>
+                            <path d="M5 12h14"></path>
+                            <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+                        </svg>
+                    </span><span class="text-[15px] leading-none">Create Quiz</span>
+                </a>
+                <a href="{{ url_for('activity_monitor') }}" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl border {% if current_endpoint == 'activity_monitor' and request.args.get('live') != '1' %}bg-rose-800 text-white font-semibold border-rose-800 hover:bg-rose-100 hover:text-rose-800 hover:border-rose-200{% else %}text-gray-700 border-transparent hover:bg-rose-800 hover:text-white hover:border-rose-800{% endif %} transition">
+                    <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center" aria-hidden="true">
+                        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M3 12h4l2-5 4 10 2-5h6"></path>
+                        </svg>
+                    </span><span class="text-[15px] leading-none">Monitor Activity</span>
+                </a>
+                <a href="{{ url_for('activity_monitor', live=1) }}" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl border {% if current_endpoint == 'activity_monitor' and request.args.get('live') == '1' %}bg-rose-800 text-white font-semibold border-rose-800 hover:bg-rose-100 hover:text-rose-800 hover:border-rose-200{% else %}text-gray-700 border-transparent hover:bg-rose-800 hover:text-white hover:border-rose-800{% endif %} transition">
+                    <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center" aria-hidden="true">
+                        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="3" y="6" width="13" height="12" rx="2"></rect>
+                            <path d="m16 10 5-3v10l-5-3z"></path>
+                        </svg>
+                    </span><span class="text-[15px] leading-none">Live View</span>
+                </a>
+                <a href="{{ url_for('user_management') }}" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl border {% if current_endpoint == 'user_management' %}bg-rose-800 text-white font-semibold border-rose-800 hover:bg-rose-100 hover:text-rose-800 hover:border-rose-200{% else %}text-gray-700 border-transparent hover:bg-rose-800 hover:text-white hover:border-rose-800{% endif %} transition">
+                    <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center" aria-hidden="true">
+                        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+                            <circle cx="9" cy="7" r="4"></circle>
+                            <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+                            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                        </svg>
+                    </span><span class="text-[15px] leading-none">User Management</span>
+                </a>
+                {% else %}
+                <a href="{{ url_for('student_dashboard') }}" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl border {% if current_endpoint == 'student_dashboard' %}bg-rose-800 text-white font-semibold border-rose-800 hover:bg-rose-100 hover:text-rose-800 hover:border-rose-200{% else %}text-gray-700 border-transparent hover:bg-rose-800 hover:text-white hover:border-rose-800{% endif %} transition">
+                    <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center" aria-hidden="true">
+                        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="3" y="3" width="8" height="8" rx="2"></rect>
+                            <rect x="13" y="3" width="8" height="5" rx="2"></rect>
+                            <rect x="13" y="10" width="8" height="11" rx="2"></rect>
+                            <rect x="3" y="13" width="8" height="8" rx="2"></rect>
+                        </svg>
+                    </span><span class="text-[15px] leading-none">Dashboard</span>
+                </a>
+                <a href="{{ url_for('join_quiz') }}" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl border {% if current_endpoint == 'join_quiz' %}bg-rose-800 text-white font-semibold border-rose-800 hover:bg-rose-100 hover:text-rose-800 hover:border-rose-200{% else %}text-gray-700 border-transparent hover:bg-rose-800 hover:text-white hover:border-rose-800{% endif %} transition">
+                    <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center" aria-hidden="true">
+                        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M15 7h3a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-3"></path>
+                            <path d="M10 17 15 12 10 7"></path>
+                            <path d="M15 12H4"></path>
+                        </svg>
+                    </span><span class="text-[15px] leading-none">Join Quiz</span>
+                </a>
+                {% endif %}
+            </nav>
+
+            <div class="shrink-0 border-t border-gray-200 bg-white/95 backdrop-blur px-4 py-4 space-y-3">
+                <div class="flex items-center gap-3 px-1.5">
+                    {% if current_user.avatar_url %}
+                    <img
+                        src="{{ current_user.avatar_url }}"
+                        alt="{{ current_user.full_name }} avatar"
+                        class="w-10 h-10 rounded-full border-2 border-rose-800 object-cover shrink-0 bg-white"
+                        referrerpolicy="no-referrer"
+                    >
+                    {% else %}
+                    <div class="w-10 h-10 flex items-center justify-center bg-white border-2 border-rose-800 text-rose-800 rounded-full shrink-0" aria-hidden="true">
+                        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <circle cx="12" cy="8" r="4" fill="currentColor"></circle>
+                            <path d="M4 20c0-3.6 3.6-6 8-6s8 2.4 8 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path>
+                        </svg>
+                    </div>
+                    {% endif %}
+                    <div class="min-w-0 flex-1">
+                        <strong class="block text-sm truncate">{{ current_user.full_name }}</strong>
+                        <p class="text-xs text-gray-500 truncate">{{ current_user.email }}</p>
+                    </div>
+                </div>
+                <form method="post" action="{{ url_for('logout') }}" data-swal-confirm data-swal-title="Log out of SEMCDS?" data-swal-text="You will need to sign in again to continue." data-swal-icon="question" data-swal-confirm-text="Yes, log out" data-swal-cancel-text="Stay signed in">
+                    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                    <button id="logout-btn" type="submit" class="w-full inline-flex items-center justify-center px-3.5 py-2.5 text-sm font-medium text-white bg-rose-800 border border-rose-800 hover:bg-rose-100 hover:text-rose-800 hover:border-rose-200 rounded-xl transition">
+                        Logout
+                    </button>
+                </form>
+            </div>
+        </aside>
+
+        <main class="app-main relative flex-1 min-w-0 flex flex-col lg:overflow-hidden">
+            <div class="sticky top-0 z-30 border-b border-gray-200 bg-white/95 backdrop-blur px-4 py-3 lg:hidden">
+                <div class="flex items-center justify-between gap-3">
+                    <button id="mobile-sidebar-toggle" type="button" class="inline-flex items-center justify-center rounded-lg border border-gray-200 p-2.5 text-gray-700 hover:bg-gray-100" aria-label="Open menu" aria-controls="app-sidebar" aria-expanded="false">
+                        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <line x1="3" y1="6" x2="21" y2="6"></line>
+                            <line x1="3" y1="12" x2="21" y2="12"></line>
+                            <line x1="3" y1="18" x2="21" y2="18"></line>
+                        </svg>
+                    </button>
+                    <div class="min-w-0 flex items-center gap-3">
+                        {% if current_user.avatar_url %}
+                        <img
+                            src="{{ current_user.avatar_url }}"
+                            alt="{{ current_user.full_name }} avatar"
+                            class="w-10 h-10 rounded-full border-2 border-rose-800 object-cover shrink-0 bg-white"
+                            referrerpolicy="no-referrer"
+                        >
+                        {% else %}
+                        <div class="w-10 h-10 flex items-center justify-center bg-white border-2 border-rose-800 text-rose-800 rounded-full shrink-0" aria-hidden="true">
+                            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <circle cx="12" cy="8" r="4" fill="currentColor"></circle>
+                                <path d="M4 20c0-3.6 3.6-6 8-6s8 2.4 8 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path>
+                            </svg>
+                        </div>
+                        {% endif %}
+                        <div class="min-w-0 text-right">
+                            <p class="text-xs uppercase tracking-wide text-gray-500">{{ 'Instructor' if current_role == 'admin' else 'Student' }}</p>
+                            <p class="text-sm font-semibold text-gray-900 truncate">{{ current_user.full_name }}</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <section id="app-content-scroll" class="app-content-scroll flex-1 overflow-y-auto overscroll-contain">
+                <div class="app-content-container mx-auto w-full p-4 sm:p-6 lg:p-8">
+                    {% block content %}{% endblock %}
+                </div>
+            </section>
+        </main>
+    </div>
+    <script>
+    document.addEventListener("DOMContentLoaded", () => {
+        const sidebar = document.getElementById("app-sidebar");
+        const toggle = document.getElementById("mobile-sidebar-toggle");
+        const overlay = document.getElementById("mobile-sidebar-overlay");
+
+        if (!sidebar || !toggle || !overlay) return;
+
+        function setOpen(isOpen) {
+            sidebar.classList.toggle("-translate-x-full", !isOpen);
+            overlay.classList.toggle("hidden", !isOpen);
+            toggle.setAttribute("aria-expanded", isOpen ? "true" : "false");
+            document.body.classList.toggle("overflow-hidden", isOpen);
+        }
+
+        toggle.addEventListener("click", () => {
+            const isClosed = sidebar.classList.contains("-translate-x-full");
+            setOpen(isClosed);
+        });
+
+        overlay.addEventListener("click", () => setOpen(false));
+
+        document.addEventListener("keydown", (event) => {
+            if (event.key === "Escape") {
+                setOpen(false);
+            }
+        });
+
+        sidebar.querySelectorAll("a").forEach((link) => {
+            link.addEventListener("click", () => {
+                if (window.innerWidth < 1024) {
+                    setOpen(false);
+                }
+            });
+        });
+
+        window.addEventListener("resize", () => {
+            if (window.innerWidth >= 1024) {
+                setOpen(false);
+            }
+        });
+    });
+    </script>
+    {% else %}
+        {% block public_content %}{% endblock %}
+    {% endif %}
+</body>
+</html>

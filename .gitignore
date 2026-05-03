@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.pytest_cache/
+*.log
+src/__pycache__/
+.venv311/
+.venv/
+*.db
+*.db-journal
+tests/_smoke_run/
+tests/_smoke_tmp/
+semcds-smoke-*/
+stdout`
