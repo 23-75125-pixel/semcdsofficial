@@ -5,14 +5,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     HOST=0.0.0.0 \
     PORT=5000 \
-    SOCKETIO_ASYNC_MODE=eventlet
+    SOCKETIO_ASYNC_MODE=eventlet \
+    APP_TIMEZONE=Asia/Manila \
+    TZ=Asia/Manila
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     libglib2.0-0 \
     libgl1 \
     libgomp1 \
+    tzdata \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt ./

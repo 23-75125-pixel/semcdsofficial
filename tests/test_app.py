@@ -1106,6 +1106,39 @@ def test_live_view_stays_on_live_page_without_active_quiz(tmp_path, monkeypatch)
     assert "Review flagged activity events during quizzes. Flags are for review only." not in html
 
 
+def test_join_quiz_uses_configured_app_timezone_for_open_schedule(tmp_path, monkeypatch):
+    monkeypatch.setenv("APP_TIMEZONE", "Pacific/Kiritimati")
+    app = build_app(tmp_path, monkeypatch)
+    now = data_module.current_app_time()
+    quiz = create_sample_quiz(
+        title="Timezone Open Quiz",
+        quiz_code="TZOPEN",
+        status="published",
+        scheduled_start=now.strftime("%Y-%m-%d %H:%M"),
+        scheduled_end=(now + timedelta(minutes=30)).strftime("%Y-%m-%d %H:%M"),
+    )
+    client = app.test_client()
+
+    login_response = login(
+        client,
+        role="user",
+        email=STUDENT_EMAIL,
+        password=STUDENT_PASSWORD,
+    )
+    assert login_response.status_code == 302
+
+    join_response = client.get("/JoinQuiz?code=TZOPEN")
+    join_html = join_response.get_data(as_text=True)
+    take_response = client.get(f"/TakeQuiz?quizId={quiz['id']}")
+    take_html = take_response.get_data(as_text=True)
+
+    assert join_response.status_code == 200
+    assert "Start Quiz" in join_html
+    assert "Quiz Locked" not in join_html
+    assert take_response.status_code == 200
+    assert "Access Blocked" not in take_html
+
+
 def test_expired_published_quiz_is_auto_closed_on_next_request(tmp_path, monkeypatch):
     app = build_app(tmp_path, monkeypatch)
     now = datetime.now()

@@ -12,6 +12,10 @@ services:
         value: 0.0.0.0
       - key: SOCKETIO_ASYNC_MODE
         value: eventlet
+      - key: APP_TIMEZONE
+        value: Asia/Manila
+      - key: TZ
+        value: Asia/Manila
       - key: WEBRTC_ICE_SERVERS_JSON
         sync: false
       - key: WEBRTC_STUN_URLS

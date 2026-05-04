@@ -40,6 +40,7 @@ Notes:
 - `docker-compose.yml` mounts `./database` into the container so your SQLite file persists.
 - The container runs a single `gunicorn` worker with `eventlet`, matching the app's Socket.IO setup.
 - `.env` is excluded from the image by `.dockerignore`; it is injected only at runtime through `env_file`.
+- Quiz schedules use `APP_TIMEZONE`/`TZ`; Docker defaults both to `Asia/Manila` so local schedule times match the app clock.
 
 ## Live Camera Feeds Across Different Networks
 

@@ -57,6 +57,7 @@ from .data import (
     create_activity_log,
     create_or_update_quiz,
     create_user,
+    current_app_time,
     dashboard_stats,
     delete_quiz_by_id,
     delete_user_by_id,
@@ -396,7 +397,7 @@ def format_dashboard_day_label(value: datetime | None) -> str:
 
 
 def student_quiz_window_summary(quiz: dict, now: datetime | None = None) -> dict:
-    now = now or datetime.now()
+    now = now or current_app_time()
     start = parse_schedule(quiz.get("scheduled_start"))
     end = parse_schedule(quiz.get("scheduled_end"))
     if start and end:
@@ -632,7 +633,7 @@ def create_app() -> Flask:
 
     def _should_log_detection_event(attempt_id: str, event_key: str, cooldown_seconds: int = 8) -> bool:
         cache_key = f"{attempt_id}:{event_key}"
-        now = datetime.now()
+        now = current_app_time()
         previous = _detection_event_cache.get(cache_key)
         if previous and (now - previous).total_seconds() < cooldown_seconds:
             return False
@@ -1256,7 +1257,7 @@ def create_app() -> Flask:
         return quiz.get("status") == "published" and schedule_status(quiz, now) == "open"
 
     def connected_student_sessions_for_quiz(quiz: dict, now: datetime | None = None) -> list[dict]:
-        current_time = now or datetime.now()
+        current_time = now or current_app_time()
         active_attempts = {
             str(attempt.get("id", "")): attempt
             for attempt in quiz_attempts(quiz["id"])
@@ -1295,7 +1296,7 @@ def create_app() -> Flask:
         if not quiz_source:
             return []
 
-        current_time = now or datetime.now()
+        current_time = now or current_app_time()
         severity_rank = {"low": 1, "medium": 2, "high": 3}
         quiz_list = [quiz_source] if isinstance(quiz_source, dict) else list(quiz_source)
         student_map: dict[str, dict] = {}
@@ -2079,7 +2080,7 @@ def create_app() -> Flask:
     @app.route("/Dashboard")
     @role_required("admin")
     def dashboard():
-        current_time = datetime.now()
+        current_time = current_app_time()
         message = request.args.get("message", "").strip()
         selected_quiz = request.args.get("quizId", "").strip()
         analyzed = request.args.get("analyzed") == "1"
@@ -2136,7 +2137,7 @@ def create_app() -> Flask:
         if not selected_day_value:
             return jsonify({"message": "Choose a valid schedule date."}), 400
 
-        current_time = datetime.now()
+        current_time = current_app_time()
         selected_day_quizzes = scheduled_quizzes_for_day(selected_day_value)
         return jsonify(
             {
@@ -2310,7 +2311,7 @@ def create_app() -> Flask:
             allowed_sections = {section.casefold(): section for section in available_student_sections()}
             if assigned_section:
                 assigned_section = allowed_sections.get(assigned_section.casefold(), "")
-            quiz_code = request.form.get("quiz_code", "").strip().upper() or f"QUIZ-{datetime.now().strftime('%H%M%S')}"
+            quiz_code = request.form.get("quiz_code", "").strip().upper() or f"QUIZ-{current_app_time().strftime('%H%M%S')}"
             scheduled_start = normalize_schedule_input(request.form.get("scheduled_start", ""))
             scheduled_end = normalize_schedule_input(request.form.get("scheduled_end", ""))
             time_limit_minutes = compute_time_limit_minutes(
@@ -2489,7 +2490,7 @@ def create_app() -> Flask:
     @app.route("/ActivityMonitor")
     @role_required("admin")
     def activity_monitor():
-        current_time = datetime.now()
+        current_time = current_app_time()
         requested_quiz_id = request.args.get("quizId", "").strip()
         live_quiz_id = request.args.get("liveQuizId", "").strip()
         live_mode = request.args.get("live") == "1"
@@ -2736,7 +2737,7 @@ def create_app() -> Flask:
         if reviewed not in {"all", "pending", "reviewed"}:
             reviewed = "all"
 
-        current_time = datetime.now()
+        current_time = current_app_time()
         if quiz_id == "all":
             quizzes = [
                 quiz for quiz in get_quizzes()
@@ -2764,7 +2765,7 @@ def create_app() -> Flask:
         user = current_session_user()
         if not user:
             return redirect_to("login")
-        current_time = datetime.now()
+        current_time = current_app_time()
         summary = student_dashboard_summary(user["email"])
         available_quiz_cards = []
         for quiz in open_quizzes():
@@ -2934,7 +2935,7 @@ def create_app() -> Flask:
             "model_label": (selected_detection or {}).get("raw_label", (selected_detection or {}).get("label", "")),
             "behavior_label": (selected_detection or {}).get("behavior", (selected_detection or {}).get("type", "")),
             "model_confidence": float((selected_detection or {}).get("confidence", 0.0)),
-            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "timestamp": current_app_time().strftime("%Y-%m-%d %H:%M"),
             "flag_level": flag_level,
         }
 
@@ -3019,7 +3020,7 @@ def create_app() -> Flask:
         user = current_session_user()
         if not user:
             return redirect_to("login")
-        current_time = datetime.now()
+        current_time = current_app_time()
         latest_attempt = get_quiz_attempt_for_student(quiz["id"], user["id"])
         submitted = request.args.get("submitted") == "1"
         attempt = None
@@ -3443,7 +3444,7 @@ def create_app() -> Flask:
                 "message": message,
                 "code": code,
                 "level": level,
-                "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                "timestamp": current_app_time().strftime("%Y-%m-%d %H:%M"),
             }
             emit("monitor_status_report", payload, room=room_name(quiz_id))
 

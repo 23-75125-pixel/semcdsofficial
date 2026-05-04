@@ -9,6 +9,7 @@ from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from urllib import error as urllib_error
 from urllib import parse as urllib_parse
 from urllib import request as urllib_request
@@ -41,6 +42,20 @@ FEATURES = [
 
 USER_EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 VALID_USER_ROLES = {"admin", "user"}
+
+
+def _configured_timezone_name() -> str:
+    return os.environ.get("APP_TIMEZONE", "").strip() or os.environ.get("TZ", "").strip()
+
+
+def current_app_time() -> datetime:
+    timezone_name = _configured_timezone_name()
+    if timezone_name:
+        try:
+            return datetime.now(ZoneInfo(timezone_name)).replace(tzinfo=None)
+        except ZoneInfoNotFoundError:
+            pass
+    return datetime.now()
 
 
 def _configured_database_backend() -> str:
@@ -146,7 +161,7 @@ def _sort_rows(rows: list[dict], key_name: str, reverse: bool = False) -> list[d
 
 
 def _now_stamp() -> str:
-    return datetime.now().strftime("%Y-%m-%d %H:%M")
+    return current_app_time().strftime("%Y-%m-%d %H:%M")
 
 
 def _normalize_email(email: str) -> str:
@@ -744,7 +759,7 @@ def create_or_update_quiz(
         return quiz_id
 
     with get_connection() as connection:
-        now = datetime.now().strftime("%Y-%m-%d %H:%M")
+        now = _now_stamp()
         if quiz_id:
             existing = connection.execute("SELECT id FROM quizzes WHERE id = ?", (quiz_id,)).fetchone()
         else:
@@ -1071,7 +1086,7 @@ def remaining_attempt_seconds(quiz: dict | None, attempt: dict | None, now: date
     deadline = attempt_deadline(quiz, attempt)
     if not deadline:
         return None
-    current_time = now or datetime.now()
+    current_time = now or current_app_time()
     return max(0, int((deadline - current_time).total_seconds()))
 
 
@@ -1079,7 +1094,7 @@ def attempt_has_expired(quiz: dict | None, attempt: dict | None, now: datetime |
     deadline = attempt_deadline(quiz, attempt)
     if not deadline:
         return False
-    return (now or datetime.now()) >= deadline
+    return (now or current_app_time()) >= deadline
 
 
 def finalize_quiz_attempt(
@@ -1261,7 +1276,7 @@ def quiz_flags(quiz_id: str) -> list[dict]:
 
 
 def sync_quiz_statuses(now: datetime | None = None) -> list[str]:
-    current_time = now or datetime.now()
+    current_time = now or current_app_time()
     closed_ids: list[str] = []
 
     if using_supabase():
@@ -1457,7 +1472,7 @@ def student_dashboard_summary(student_email: str) -> dict:
 
 
 def schedule_status(quiz: dict, now: datetime | None = None) -> str:
-    now = now or datetime.now()
+    now = now or current_app_time()
     start = parse_schedule(quiz.get("scheduled_start"))
     end = parse_schedule(quiz.get("scheduled_end"))
     if start and now < start:
@@ -1468,7 +1483,7 @@ def schedule_status(quiz: dict, now: datetime | None = None) -> str:
 
 
 def quiz_access_state(quiz: dict, student_id: str | None = None, now: datetime | None = None) -> tuple[bool, str | None]:
-    now = now or datetime.now()
+    now = now or current_app_time()
     if quiz.get("status") != "published":
         return False, "This quiz is currently closed. Ask your instructor to reopen it."
     start = parse_schedule(quiz.get("scheduled_start"))
