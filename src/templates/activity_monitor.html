@@ -497,6 +497,16 @@
                     </div>
                     {% endif %}
                     <div id="camera-monitoring-error" class="schedule-message blocked live-monitoring-error" style="display:none;"></div>
+                    <div id="camera-pagination" class="live-camera-toolbar" hidden>
+                        <div class="live-camera-page-summary" aria-live="polite">
+                            <strong id="camera-page-status">Page 1 of 1</strong>
+                            <span id="camera-page-range">Showing 0 students</span>
+                        </div>
+                        <div class="live-camera-page-actions" role="group" aria-label="Live camera pages">
+                            <button type="button" class="button secondary live-page-button" id="camera-prev-page">Previous</button>
+                            <button type="button" class="button secondary live-page-button" id="camera-next-page">Next</button>
+                        </div>
+                    </div>
                     <div id="camera-feed-grid" class="live-camera-grid">
                         <article class="panel camera-slot placeholder">
                             <div class="camera-slot-head">
@@ -527,6 +537,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const feedGrid = document.getElementById("camera-feed-grid");
     const feedCount = document.getElementById("camera-feed-count");
     const errorBox = document.getElementById("camera-monitoring-error");
+    const pagination = document.getElementById("camera-pagination");
+    const pageStatus = document.getElementById("camera-page-status");
+    const pageRange = document.getElementById("camera-page-range");
+    const previousPageButton = document.getElementById("camera-prev-page");
+    const nextPageButton = document.getElementById("camera-next-page");
     if (!quizId || !feedGrid || !window.io) {
         return;
     }
@@ -536,8 +551,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const tiles = new Map();
     const participants = new Map();
     const peerRetryTimers = new Map();
-    const LIVE_TILE_ASPECT_RATIO = 16 / 9;
     const LIVE_GRID_GAP_PX = 14;
+    const LIVE_PAGE_SIZE = 9;
+    const LIVE_TILE_WIDTH_PX = 260;
+    let currentCameraPage = 1;
     const webrtcConfigElement = document.getElementById("webrtc-config");
     const webrtcRuntimeConfig = webrtcConfigElement ? JSON.parse(webrtcConfigElement.textContent) : {};
     const rtcConfiguration = webrtcRuntimeConfig.rtcConfiguration || {
@@ -597,73 +614,85 @@ document.addEventListener("DOMContentLoaded", () => {
         return Array.from(participants.values()).filter((participant) => participant && participant.role === "user");
     }
 
-    function updateGridLayout() {
-        const tileCount = Math.max(getStudentParticipants().length, tiles.size, 1);
+    function getPageState() {
+        const students = getStudentParticipants();
+        const totalStudents = students.length;
+        const pageCount = Math.max(1, Math.ceil(totalStudents / LIVE_PAGE_SIZE));
+        currentCameraPage = Math.min(Math.max(currentCameraPage, 1), pageCount);
+        const startIndex = (currentCameraPage - 1) * LIVE_PAGE_SIZE;
+        const visible = students.slice(startIndex, startIndex + LIVE_PAGE_SIZE);
+        return {
+            students,
+            totalStudents,
+            pageCount,
+            currentPage: currentCameraPage,
+            startIndex,
+            endIndex: startIndex + visible.length,
+            visible,
+        };
+    }
+
+    function participantIsOnCurrentPage(sid, state = getPageState()) {
+        return state.visible.some((participant) => participant && participant.sid === sid);
+    }
+
+    function updatePaginationControls(state = getPageState()) {
+        if (!pagination) {
+            return;
+        }
+        pagination.hidden = state.totalStudents <= LIVE_PAGE_SIZE;
+        if (pageStatus) {
+            pageStatus.textContent = `Page ${state.currentPage} of ${state.pageCount}`;
+        }
+        if (pageRange) {
+            pageRange.textContent = state.totalStudents
+                ? `Showing ${state.startIndex + 1}-${state.endIndex} of ${state.totalStudents} students`
+                : "No students joined";
+        }
+        if (previousPageButton) {
+            previousPageButton.disabled = state.currentPage <= 1;
+        }
+        if (nextPageButton) {
+            nextPageButton.disabled = state.currentPage >= state.pageCount;
+        }
+    }
+
+    function updateGridLayout(state = getPageState()) {
+        const tileCount = Math.max(state.visible.length, tiles.size, 1);
         const availableWidth = Math.max(feedGrid.clientWidth, feedGrid.parentElement ? feedGrid.parentElement.clientWidth - 8 : 0, 320);
-        const availableHeight = Math.max(feedGrid.clientHeight, feedGrid.parentElement ? feedGrid.parentElement.clientHeight - 8 : 0, 240);
-        let bestLayout = null;
+        const tileWidth = Math.min(LIVE_TILE_WIDTH_PX, availableWidth);
+        const columns = Math.max(
+            1,
+            Math.min(
+                tileCount,
+                Math.floor((availableWidth + LIVE_GRID_GAP_PX) / (tileWidth + LIVE_GRID_GAP_PX)) || 1
+            )
+        );
+        const occupiedWidth = columns * tileWidth + LIVE_GRID_GAP_PX * Math.max(columns - 1, 0);
 
-        for (let columns = 1; columns <= tileCount; columns += 1) {
-            const rows = Math.ceil(tileCount / columns);
-            const totalGapWidth = LIVE_GRID_GAP_PX * Math.max(columns - 1, 0);
-            const totalGapHeight = LIVE_GRID_GAP_PX * Math.max(rows - 1, 0);
-            const maxTileWidthByWidth = (availableWidth - totalGapWidth) / columns;
-            const maxTileHeightByHeight = (availableHeight - totalGapHeight) / rows;
-
-            if (maxTileWidthByWidth <= 0 || maxTileHeightByHeight <= 0) {
-                continue;
-            }
-
-            const tileWidth = Math.min(maxTileWidthByWidth, maxTileHeightByHeight * LIVE_TILE_ASPECT_RATIO);
-            const tileHeight = tileWidth / LIVE_TILE_ASPECT_RATIO;
-            const occupiedWidth = columns * tileWidth + totalGapWidth;
-            const occupiedHeight = rows * tileHeight + totalGapHeight;
-            const score = tileWidth * tileHeight;
-
-            if (!bestLayout || score > bestLayout.score) {
-                bestLayout = {
-                    columns,
-                    rows,
-                    tileWidth,
-                    occupiedWidth,
-                    occupiedHeight,
-                    score,
-                };
-            }
-        }
-
-        if (!bestLayout) {
-            bestLayout = {
-                columns: 1,
-                rows: tileCount,
-                tileWidth: availableWidth,
-                occupiedWidth: availableWidth,
-                occupiedHeight: availableWidth / LIVE_TILE_ASPECT_RATIO,
-                score: availableWidth,
-            };
-        }
-
-        feedGrid.style.setProperty("--live-grid-columns", String(bestLayout.columns));
-        feedGrid.style.setProperty("--live-tile-width", `${bestLayout.tileWidth}px`);
-        feedGrid.style.setProperty("--live-grid-max", `${Math.min(bestLayout.occupiedWidth, availableWidth)}px`);
+        feedGrid.style.setProperty("--live-grid-columns", String(columns));
+        feedGrid.style.setProperty("--live-tile-width", `${tileWidth}px`);
+        feedGrid.style.setProperty("--live-grid-max", `${Math.min(occupiedWidth, availableWidth)}px`);
         feedGrid.dataset.count = String(tileCount);
         tiles.forEach((tile) => renderDetectionOverlay(tile));
     }
 
-    function updateCount() {
-        const studentCount = getStudentParticipants().length;
-        const liveCameraCount = getStudentParticipants().filter((participant) => participant.camera_on).length;
-        feedGrid.classList.toggle("single-camera", Math.max(studentCount, tiles.size) <= 1);
+    function updateCount(state = getPageState()) {
+        const studentCount = state.totalStudents;
+        const liveCameraCount = state.students.filter((participant) => participant.camera_on).length;
+        const visibleCount = state.visible.length;
+        feedGrid.classList.toggle("single-camera", Math.max(visibleCount, tiles.size) <= 1);
         if (feedCount) {
             feedCount.textContent = studentCount ? `${liveCameraCount} Live / ${studentCount} Joined` : "0 Live";
         }
         const placeholder = feedGrid.querySelector(".camera-slot.placeholder");
-        if (placeholder && studentCount > 0) {
+        if (placeholder && visibleCount > 0) {
             placeholder.remove();
-        } else if (!placeholder && studentCount === 0) {
+        } else if (!placeholder && visibleCount === 0) {
             feedGrid.appendChild(createPlaceholderTile());
         }
-        updateGridLayout();
+        updatePaginationControls(state);
+        updateGridLayout(state);
     }
 
     function showError(message) {
@@ -1028,20 +1057,45 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function schedulePeerReconnect(participant, delayMs = 1200) {
-        if (!participant || !participant.sid || !participant.camera_on || peerRetryTimers.has(participant.sid)) {
+        if (!participant || !participant.sid || !participant.camera_on || peerRetryTimers.has(participant.sid) || !participantIsOnCurrentPage(participant.sid)) {
             return;
         }
 
         const timerId = window.setTimeout(() => {
             peerRetryTimers.delete(participant.sid);
             const latestParticipant = participants.get(participant.sid);
-            if (!latestParticipant || latestParticipant.role !== "user" || !latestParticipant.camera_on || peers.has(participant.sid) || !socket.connected) {
+            if (!latestParticipant || latestParticipant.role !== "user" || !latestParticipant.camera_on || peers.has(participant.sid) || !socket.connected || !participantIsOnCurrentPage(participant.sid)) {
                 return;
             }
             createPeerForStudent(latestParticipant);
         }, delayMs);
 
         peerRetryTimers.set(participant.sid, timerId);
+    }
+
+    function renderVisibleTiles() {
+        const state = getPageState();
+        const visibleIds = new Set(state.visible.map((participant) => participant.sid));
+        Array.from(tiles.keys()).forEach((sid) => {
+            if (!visibleIds.has(sid)) {
+                closePeer(sid, { removeTile: true });
+            }
+        });
+        state.visible.forEach((participant) => ensureTile(participant));
+        updateCount(state);
+        state.visible.forEach((participant) => {
+            if (participant.camera_on) {
+                createPeerForStudent(participant);
+            } else {
+                closePeer(participant.sid);
+            }
+        });
+    }
+
+    function goToCameraPage(page) {
+        const state = getPageState();
+        currentCameraPage = Math.min(Math.max(page, 1), state.pageCount);
+        renderVisibleTiles();
     }
 
     function syncSnapshot(snapshotParticipants) {
@@ -1059,13 +1113,15 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         });
 
-        nextParticipants.forEach((participant) => syncParticipant(participant));
-        updateCount();
+        participants.clear();
+        nextParticipants.forEach((participant, sid) => participants.set(sid, participant));
+        renderVisibleTiles();
     }
 
     function createPeerForStudent(participant) {
         if (!participant || participant.role !== "user" || !participant.camera_on) return;
         if (peers.has(participant.sid)) return;
+        if (!participantIsOnCurrentPage(participant.sid)) return;
 
         const tile = ensureTile(participant);
         renderTileState(participant, tile);
@@ -1079,6 +1135,9 @@ document.addEventListener("DOMContentLoaded", () => {
         pc.addTransceiver("audio", { direction: "recvonly" });
 
         pc.ontrack = (event) => {
+            if (!participantIsOnCurrentPage(participant.sid)) {
+                return;
+            }
             if (event.track && event.track.kind !== "video") {
                 return;
             }
@@ -1137,13 +1196,7 @@ document.addEventListener("DOMContentLoaded", () => {
         participants.set(participant.sid, participant);
         if (participant.role !== "user") return;
 
-        ensureTile(participant);
-        if (participant.camera_on) {
-            createPeerForStudent(participant);
-        } else {
-            closePeer(participant.sid);
-        }
-        updateCount();
+        renderVisibleTiles();
     }
 
     socket.on("connect", () => {
@@ -1173,7 +1226,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!sid) return;
         participants.delete(sid);
         closePeer(sid, { removeTile: true });
-        updateCount();
+        renderVisibleTiles();
     });
 
     socket.on("monitor_status_report", (payload) => {
@@ -1198,6 +1251,7 @@ document.addEventListener("DOMContentLoaded", () => {
     socket.on("webrtc_ice_candidate", async (payload) => {
         const sid = payload.senderSid;
         if (!sid || !payload.candidate) return;
+        if (!participantIsOnCurrentPage(sid)) return;
         const pc = peers.get(sid) || null;
         await addRemoteIceCandidate(sid, pc, payload.candidate);
     });
@@ -1213,10 +1267,17 @@ document.addEventListener("DOMContentLoaded", () => {
         const activeParticipantIds = Array.from(participants.keys());
         participants.clear();
         activeParticipantIds.forEach((sid) => closePeer(sid));
-        updateCount();
+        renderVisibleTiles();
     });
 
-    updateCount();
+    if (previousPageButton) {
+        previousPageButton.addEventListener("click", () => goToCameraPage(currentCameraPage - 1));
+    }
+    if (nextPageButton) {
+        nextPageButton.addEventListener("click", () => goToCameraPage(currentCameraPage + 1));
+    }
+
+    renderVisibleTiles();
 
     if (window.ResizeObserver) {
         const resizeObserver = new ResizeObserver(() => updateGridLayout());

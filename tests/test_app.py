@@ -988,6 +988,30 @@ def test_live_view_hides_latest_detection_status_panel(tmp_path, monkeypatch):
     assert "Latest Detection Status" not in html
 
 
+def test_live_view_includes_responsive_camera_pagination_controls(tmp_path, monkeypatch):
+    app = build_app(tmp_path, monkeypatch)
+    quiz = create_sample_quiz(title="Live Pagination Quiz", quiz_code="LIVEPG", monitoring_enabled=True, status="published")
+    client = app.test_client()
+
+    login_response = login(
+        client,
+        role="admin",
+        email=ADMIN_EMAIL,
+        password=ADMIN_PASSWORD,
+    )
+    assert login_response.status_code == 302
+
+    response = client.get(f"/ActivityMonitor?live=1&liveQuizId={quiz['id']}")
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert 'id="camera-pagination"' in html
+    assert 'id="camera-prev-page"' in html
+    assert 'id="camera-next-page"' in html
+    assert "const LIVE_PAGE_SIZE = 9;" in html
+    assert "Showing 0 students" in html
+
+
 def test_take_quiz_embeds_webrtc_runtime_config(tmp_path, monkeypatch):
     monkeypatch.setenv(
         "WEBRTC_ICE_SERVERS_JSON",

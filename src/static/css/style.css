@@ -2830,6 +2830,47 @@ textarea {
     margin: 0 0 0.9rem;
 }
 
+.live-camera-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.85rem;
+    flex-wrap: wrap;
+    margin: 0 0 0.85rem;
+    min-width: 0;
+}
+
+.live-camera-page-summary {
+    display: grid;
+    gap: 0.15rem;
+    min-width: 0;
+    color: #6178a0;
+    font-size: 0.86rem;
+}
+
+.live-camera-page-summary strong {
+    color: #17376d;
+    font-size: 0.95rem;
+}
+
+.live-camera-page-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    flex-wrap: wrap;
+}
+
+.live-page-button {
+    min-height: 2.35rem;
+    padding: 0.55rem 0.9rem;
+}
+
+.live-page-button:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+    box-shadow: none;
+}
+
 .live-camera-panel {
     display: flex;
     flex-direction: column;
@@ -2843,41 +2884,49 @@ textarea {
 .live-camera-grid {
     --live-grid-columns: 1;
     --live-grid-gap: 0.9rem;
-    --live-tile-width: 1fr;
+    --live-tile-width: min(260px, 100%);
     --live-grid-max: 100%;
     flex: 1;
     min-height: 0;
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
     display: grid;
     width: min(100%, var(--live-grid-max));
     margin: 0 auto;
     grid-template-columns: repeat(var(--live-grid-columns), minmax(0, var(--live-tile-width)));
+    grid-auto-rows: max-content;
     gap: var(--live-grid-gap);
     padding: 0 0.2rem 0.2rem;
-    align-content: center;
+    align-content: start;
+    align-items: start;
     justify-content: center;
 }
 
 .live-monitor-main-camera-only .live-camera-grid {
-    align-content: stretch;
+    align-content: start;
 }
 
 .live-camera-grid.single-camera {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, var(--live-tile-width));
 }
 
 .live-camera-grid.single-camera .camera-slot-frame {
-    height: auto;
+    height: 100%;
 }
 
 .live-monitor-main-camera-only .live-camera-grid.single-camera .camera-slot-frame,
 .live-monitor-main-camera-only .camera-slot-frame {
-    height: auto;
+    height: 100%;
 }
 
 .camera-slot {
     margin: 0;
     padding: 0;
+    width: var(--live-tile-width);
+    max-width: 100%;
+    aspect-ratio: 16 / 9;
     border: 1px solid rgba(217, 226, 240, 0.7);
     border-radius: 18px;
     background: #0f172a;
@@ -2934,8 +2983,9 @@ textarea {
 
 .camera-slot-frame {
     width: 100%;
+    height: 100%;
     flex: 1 1 auto;
-    aspect-ratio: 16/9;
+    aspect-ratio: auto;
     min-height: 0;
     background: #111827;
     display: grid;
@@ -4153,6 +4203,15 @@ body {
         max-height: none;
     }
 
+    .live-camera-toolbar,
+    .live-camera-page-actions {
+        width: 100%;
+    }
+
+    .live-page-button {
+        flex: 1 1 8rem;
+    }
+
     .camera-slot-head {
         left: 0.65rem;
         right: 0.65rem;
@@ -4162,7 +4221,7 @@ body {
 
     .camera-slot-frame,
     .live-camera-grid.single-camera .camera-slot-frame {
-        height: auto;
+        height: 100%;
     }
 
     .live-student-table-wrap,
